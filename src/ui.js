@@ -53,7 +53,8 @@ function render(s) {
   setVal($('volume'), s.volume); $('vol').textContent = s.quietNow ? 'Quiet' : s.volume + '%'; $('vol').title = s.quietNow ? 'Quiet hours are on (Sound tab)' : ''; $('volwrap').classList.toggle('off', !s.sound); $('every').value = s.every;
   if (!$('bands').contains(document.activeElement) || !document.activeElement.matches(':active')) drawEq(s.eq);
   $('eqmsg').textContent = s.eqFailed ? "The equalizer couldn't connect to this video, so it's playing with normal sound." : s.eq.on && !s.sound ? 'Turn on Play sound to hear this.' : '';
-  drawMusic(s); drawSettings(s); drawLook(s);
+  drawMusic(s); drawSettings(s); drawLook(s); drawTv(s); drawPod(s);
+  $('popwall').hidden = !(s.on && v && s.now && v.id !== 'scene' && v.kind !== 'scene') || s.musicOn;
   $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'songName']) $(k).checked = s[k];
   const opts = [['all', 'Every screen'], ...(s.displays.length > 1 ? [['each', 'A different video on each']] : []), ...s.displays.map((d) => [String(d.id), d.name])];
   $('display').replaceChildren(...opts.map(([a, b]) => new Option(b, a)));
@@ -106,8 +107,107 @@ function chips(box, items) {
 }
 function showTab(name) {
   shown = name || shown;
-  for (const k of ['walls', 'soundp', 'lookp', 'setp']) { $(k).hidden = k !== shown || !!(state && state.browsing); $('tab-' + k).setAttribute('aria-selected', k === shown); }
+  for (const k of ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp']) { $(k).hidden = k !== shown || !!(state && state.browsing); $('tab-' + k).setAttribute('aria-selected', k === shown); }
+  if (state) { $('add').hidden = state.browsing || (shown === 'tvp' && !!state.tvNow && state.tvNow.where === 'tab'); tellSlot(); }
 }
+
+/* Podcasts */
+const pod = $('podsound'); let ep = null, podWant = 0, podShows = [], podHot = null, podOpen = null, podShown = 0, podSaved = 0, podAsk = 0;
+const picture = (img, src) => { if (img.dataset.src === src) return; img.dataset.src = src; img.style.visibility = src ? '' : 'hidden'; if (src) img.src = src; else img.removeAttribute('src'); };
+const podDay = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+function showCards(box, list) {
+  const key = JSON.stringify(list.map((s) => s.id)); if (box.dataset.key === key) return; box.dataset.key = key;
+  box.replaceChildren(...list.map((s) => { const b = document.createElement('button'), i = new Image(), n = document.createElement('span'), a = document.createElement('small'); b.type = 'button'; b.className = 'show'; i.alt = ''; i.loading = 'lazy'; const bare = document.createElement('div'); bare.className = 'blank'; i.onerror = () => i.replaceWith(bare); if (s.art) i.src = s.art; n.textContent = s.name; a.textContent = s.author; b.append(s.art ? i : bare, n, a); b.onclick = () => openShow(s); return b; }));
+}
+function drawPod(s) {
+  if (!ep && s.podLast) ep = s.podLast;
+  $('podnow').hidden = !ep; $('tab-podp').textContent = s.podOn ? 'Podcasts (on)' : 'Podcasts';
+  pod.volume = Math.max(0, Math.min(1, s.volume / 100 * s.softer)); $('podspeed').value = s.podSpeed; if (pod.playbackRate !== s.podSpeed) pod.defaultPlaybackRate = pod.playbackRate = s.podSpeed;
+  showCards($('podlist'), s.pods); $('podnone').hidden = s.pods.length > 0; showCards($('podres'), podShows); if (podHot) showCards($('podhot'), podHot);
+  $('podshow').hidden = !podOpen; $('podfound').hidden = !!podOpen || !podShows.length; $('podmine').hidden = !!podOpen; $('podpop').hidden = !!podOpen || !podHot || !podHot.length;
+  if (podOpen) {
+    const f = s.pods.some((x) => x.id === podOpen.show.id); $('podfollow').textContent = f ? 'Following' : 'Follow'; $('podfollow').setAttribute('aria-pressed', f); $('podfollow').className = f ? 'heart' : 'main';
+    $('podname').textContent = podOpen.show.name; $('podby').textContent = podOpen.show.author; picture($('podhart'), podOpen.show.art);
+    const list = podOpen.episodes.slice(0, podShown), key = JSON.stringify([podOpen.show.id, list.length, ep && ep.key, s.podOn, list.map((e) => s.podAt[e.key] || 0)]);
+    $('podmore').hidden = podOpen.episodes.length <= podShown;
+    if ($('podeps').dataset.key !== key) { $('podeps').dataset.key = key; $('podeps').replaceChildren(...list.map((e) => {
+      const li = document.createElement('li'), b = document.createElement('button'), d = document.createElement('div'), t = document.createElement('span'), m = document.createElement('small'), at = s.podAt[e.key], now = ep && ep.key === e.key;
+      b.type = 'button'; b.textContent = now && s.podOn ? 'Pause' : at > 0 ? 'Resume' : 'Play'; b.setAttribute('aria-label', `${b.textContent}: ${e.title}`); b.onclick = () => (now && s.podOn ? pod.pause() : playEpisode(e));
+      t.textContent = e.title; m.textContent = [podDay(e.when), e.length ? (e.length < 3600 ? `${Math.max(1, Math.round(e.length / 60))} min` : `${Math.floor(e.length / 3600)} h ${Math.round(e.length % 3600 / 60)} min`) : '', at === -1 ? 'Finished' : at > 0 ? `${clock(at)} in` : ''].filter(Boolean).join(', ');
+      if (now) li.className = 'on'; d.append(t, m); li.append(b, d); return li;
+    })); }
+  }
+  podLine();
+}
+function podLine() {
+  if (!ep) return;
+  $('podtitle').textContent = ep.title; $('podfrom').textContent = ep.show; picture($('podart'), ep.art);
+  const len = Number.isFinite(pod.duration) && pod.src ? pod.duration : ep.length, at = pod.src ? podWant || pod.currentTime : Math.max(0, state.podAt[ep.key] || 0);
+  $('podplay').textContent = pod.paused ? 'Play' : 'Pause'; $('podd').textContent = len ? clock(len) : ''; $('podseek').disabled = !len;
+  if (!$('podseek').matches(':active')) { $('podseek').max = Math.max(1, Math.round(len)); $('podseek').value = Math.round(at); } $('podt').textContent = clock(+$('podseek').value);
+}
+/** Starts an episode where you left it. */
+function playEpisode(e) {
+  if (!ep || ep.key !== e.key || !pod.src) {
+    podKeep(); ep = e; pod.src = e.url; const at = state.podAt[e.key] || 0; podWant = at > 0 ? at : 0;
+    call('podStart', e); if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: e.title, artist: e.show, artwork: e.art ? [{ src: e.art }] : [] });
+  }
+  $('poderr').textContent = ''; pod.defaultPlaybackRate = pod.playbackRate = state.podSpeed; pod.play().catch(() => {}); // a real problem arrives as an error below
+}
+const podToggle = () => { if (!ep) return; if (pod.paused) playEpisode(ep); else pod.pause(); };
+function podKeep(end) { if (!ep || !pod.src || (podWant && !end)) return; const t = end ? -1 : pod.currentTime; if (end || t > 5) { podSaved = Date.now(); app.call('podMark', ep.key, t); } }
+pod.onloadedmetadata = () => { if (podWant) { pod.currentTime = Math.min(podWant, Math.max(0, (pod.duration || 1e9) - 5)); podWant = 0; } pod.playbackRate = state.podSpeed; podLine(); };
+pod.ontimeupdate = () => { podLine(); if (Date.now() - podSaved > 10000) podKeep(); };
+pod.onplay = () => call('podPlaying', true); pod.onpause = () => { if (!pod.ended) podKeep(); call('podPlaying', false); }; pod.onended = async () => { await podKeep(true); pod.removeAttribute('src'); pod.load(); await call('podPlaying', false); };
+pod.onerror = () => { if (!pod.getAttribute('src')) return; $('poderr').textContent = "This episode won't play. Check your internet connection and try again."; podWant = podWant || pod.currentTime; pod.removeAttribute('src'); call('podPlaying', false); };
+const podJump = (s) => { if (pod.src) pod.currentTime = Math.max(0, Math.min((pod.duration || 1e9) - 1, pod.currentTime + s)); };
+$('podplay').onclick = podToggle; $('podback').onclick = () => podJump(-15); $('podfwd').onclick = () => podJump(30);
+$('podseek').oninput = () => { $('podt').textContent = clock(+$('podseek').value); }; $('podseek').onchange = () => { const t = +$('podseek').value; if (pod.src) { if (podWant) podWant = t; else pod.currentTime = t; podKeep(); } else call('podMark', ep.key, t); };
+$('podspeed').onchange = () => call('set', 'podSpeed', +$('podspeed').value);
+app.onPod((what) => { if (what === 'toggle') podToggle(); else pod.pause(); });
+if (navigator.mediaSession) for (const [k, f] of [['seekbackward', () => podJump(-15)], ['seekforward', () => podJump(30)]]) navigator.mediaSession.setActionHandler(k, f);
+/** Runs one lookup at a time; a newer one wins. */
+async function podLook(say, ...a) { const me = ++podAsk; $('podmsg').textContent = say; const r = await call(...a); if (me !== podAsk) return null; $('podmsg').textContent = r.error || ''; return r.error ? null : r; }
+const seeShow = (r) => { podOpen = { show: r.show, episodes: r.episodes }; podShown = 40; render(state); $('podp').scrollTop = 0; };
+async function openShow(s) { const r = await podLook(`Opening ${s.name}...`, 'podShow', s); if (r) seeShow(r); }
+$('podform').onsubmit = async (e) => { e.preventDefault(); const r = await podLook('Looking...', 'podSearch', $('podq').value); if (!r) return; if (r.show) return seeShow(r); podOpen = null; podShows = r.shows; render(state); };
+$('podclose').onclick = () => { podOpen = null; podAsk++; $('podmsg').textContent = ''; render(state); }; $('podclear').onclick = () => { podShows = []; $('podq').value = ''; render(state); };
+$('podfollow').onclick = () => call('podFollow', podOpen.show, !state.pods.some((x) => x.id === podOpen.show.id)); $('podmore').onclick = () => { podShown += 40; render(state); };
+$('tab-podp').addEventListener('click', async () => { if (podHot) return; podHot = []; const r = await call('podTop'); podHot = r.shows || null; render(state); });
+
+/* TV: the picture is drawn over the empty space (tvslot) this page leaves for it */
+let slotSaid = '';
+function tellSlot() {
+  const b = $('tvslot').offsetParent ? $('tvslot').getBoundingClientRect() : null, r = b && { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }, k = JSON.stringify(r);
+  if (k !== slotSaid) { slotSaid = k; app.call('tvSlot', r); }
+}
+new ResizeObserver(tellSlot).observe($('tvslot')); addEventListener('resize', tellSlot);
+function tiles(box, list, now, removable) {
+  const key = JSON.stringify([list, now]); if (box.dataset.key === key) return; box.dataset.key = key;
+  box.replaceChildren(...list.map(([id, name, about]) => {
+    const d = document.createElement('div'), b = document.createElement('button'); b.type = 'button'; b.className = 'tile'; b.append(name);
+    if (about) { const i = document.createElement('small'); i.textContent = about; b.append(i); }
+    b.setAttribute('aria-pressed', id === now); b.onclick = () => call('tv', id); d.append(b);
+    if (removable) { const x = document.createElement('button'); x.type = 'button'; x.textContent = 'Remove'; x.setAttribute('aria-label', 'Remove ' + name); x.onclick = () => call('tvRemove', id); d.append(x); }
+    return d;
+  }));
+}
+function drawTv(s) {
+  const t = s.tvNow, here = !!t && t.where === 'tab', now = t && t.id;
+  for (const x of $('tvp').querySelectorAll('section')) x.hidden = here;
+  $('tvp').classList.toggle('live', here); $('tvbar').hidden = $('tvslot').hidden = !here; $('tvaway').hidden = !t || here;
+  $('tab-tvp').textContent = t ? 'TV (on)' : 'TV';
+  if (t) { $('tvname').textContent = t.name; $('tvawayname').textContent = `${t.name} is playing in its own window.`; $('tvmute').textContent = t.muted ? 'Unmute' : 'Mute'; $('tvstate').textContent = t.error || (t.loading ? `Opening ${t.name}...` : ''); }
+  if (!$('tvcity').length) $('tvcity').append(new Option('Choose your city', ''), ...s.tv.cities.map(([k, n]) => new Option(n, k)));
+  $('tvcity').value = s.tvCity;
+  tiles($('tvlocal'), s.tv.local, now); tiles($('tvnews'), s.tv.news, now); tiles($('tvsites'), s.tv.sites, now); tiles($('tvmine'), s.tvMine.map((c) => [c.id, c.name]), now, true);
+  showTab();
+}
+$('tvcity').onchange = () => call('set', 'tvCity', $('tvcity').value);
+$('tvback').onclick = $('tvstop').onclick = () => call('tvStop'); $('tvmute').onclick = () => call('tvMute'); $('tvagain').onclick = () => call('tvAgain'); $('tvout').onclick = () => call('tvOutside');
+$('tvpop').onclick = () => call('popOut', 'tv'); $('tvin').onclick = () => call('popIn', 'tv');
+$('mpop').onclick = () => call(state.musicPop ? 'popIn' : 'popOut', 'music'); $('popwall').onclick = () => call('popOut', 'music');
+$('tvform').onsubmit = async (e) => { e.preventDefault(); const r = await call('tvAdd', $('tvnewname').value, $('tvlink').value); $('tvmsg').textContent = r.error || ''; if (!r.error) $('tvnewname').value = $('tvlink').value = ''; };
 
 function drawMusic(s) {
   const m = s.musicNow, v = m.video;
@@ -118,8 +218,9 @@ function drawMusic(s) {
   if (!$('genre').length) $('genre').append(new Option('Every genre', 'any'), ...s.genres.map(([k, n]) => new Option(n, k)));
   $('genre').value = s.radio; $('randomAs').value = s.randomAs; $('sleep').value = s.sleep ? $('sleep').value : '0'; $('sleepleft').textContent = s.sleep ? `${s.sleep} min left` : '';
   $('mtrack').textContent = v && v.radio ? nameOf(v) : v && v.list && m.now && m.now.of ? `${m.now.n} of ${m.now.of}${m.now.title ? ': ' + m.now.title : ''}` : '';
-  $('mstatus').textContent = m.error || (s.musicOn ? m.status.text || (m.status.kind === 'paused' ? WHY[m.status.why] : m.status.kind === 'playing' ? (s.sound ? 'Playing' : 'Playing, but sound is off') : 'Loading...') : v ? 'Stopped' : 'Paste a link or search above, then click Play as music.');
+  $('mstatus').textContent = m.error || (s.musicOn ? m.status.text || (m.status.kind === 'paused' ? WHY[m.status.why] : m.status.kind === 'playing' ? (!s.sound ? 'Playing, but sound is off' : s.podOn ? 'Quiet while the podcast plays' : s.tvNow && !s.tvNow.muted ? 'Quiet while the TV has sound' : 'Playing') : 'Loading...') : v ? 'Stopped' : 'Paste a link or search above, then click Play as music.');
   $('mstatus').className = m.error ? 'err' : '';
+  $('mpop').hidden = !s.musicOn; $('mpop').textContent = s.musicPop ? 'Put back on the desktop' : 'Pop out'; $('corner').disabled = s.musicOn && s.musicPop;
   $('mnext').hidden = !m.canNext; $('mstop').hidden = !s.musicOn; $('mstart').hidden = s.musicOn || !v;
   $('corner').value = s.corner;
   $('vizStyle').value = s.vizStyle; $('vizPlace').value = s.vizPlace; $('vizwhere').hidden = ['circle', 'glow'].includes(s.vizStyle);
@@ -365,9 +466,9 @@ $('addFiles').onclick = async () => { const r = await call('addFiles'); $('msg')
 const sched = async (o) => { const r = await call('sched', o); $('schedmsg').textContent = r.error || ''; };
 $('schedon').onchange = () => sched({ on: $('schedon').checked });
 for (const k of ['day', 'night', 'dayPick', 'nightPick']) $(k).onchange = () => sched({ [k]: $(k).value });
-for (const k of ['walls', 'soundp', 'lookp', 'setp']) $('tab-' + k).onclick = () => { showTab(k); if (k === 'setp') call('apps'); };
+for (const k of ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp']) $('tab-' + k).onclick = () => { showTab(k); if (k === 'setp') call('apps'); };
 $('nav').querySelector('[role=tablist]').onkeydown = (e) => {
-  const all = ['walls', 'soundp', 'lookp', 'setp'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
+  const all = ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
   showTab(all[(all.indexOf(shown) + d + all.length) % all.length]); $('tab-' + shown).focus();
 };
 $('useSong').onclick = () => use('video');

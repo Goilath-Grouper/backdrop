@@ -3,7 +3,7 @@
 const path = require('path');
 const { parseTime } = require('./links');
 const { GENRES, SCENES, HOLIDAYS } = require('./radio');
-const Lyrics = require('./lyrics');
+const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast');
 const EQ = require('./eq'), media = require('./media'), Theme = require('./theme');
 const bool = (x) => typeof x === 'boolean', num = (a, b) => (x) => Number.isFinite(x) && x >= a && x <= b, one = (...o) => (x) => o.includes(x);
 const text = (n) => (x) => typeof x === 'string' && x.length <= n, clock = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
@@ -15,7 +15,9 @@ const RULES = {
   corner: CORNERS, every: one(0, 5, 15, 30, 60), fit: one('fill', 'fit'), display: text(40), pauseWhen: one('fullscreen', 'maximized', 'never'),
   radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), scene: one('any', ...Object.keys(SCENES)), skipStill: bool, songName: bool,
   vizStyle: one('bars', 'wave', 'circle', 'glow'), vizPlace: one('bottom', 'middle', 'top'), sort: one('new', 'name', 'fav'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
+  popTop: bool, musicPop: bool, podSpeed: one(0.75, 1, 1.25, 1.5, 1.75, 2), tvCity: one('', ...Object.keys(TV.CITIES)),
 };
+const isBox = (b) => !!b && ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(b[k]) && Math.abs(b[k]) < 50000) && b.width >= 300 && b.height >= 180;
 const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x) || (typeof x === 'string' && x.startsWith('s:') && RULES.scene(x.slice(2)));
 const isQuiet = (q) => !!q && bool(q.on) && clock(q.from) && clock(q.to) && q.from !== q.to && one(0, 10, 25, 50)(q.level);
 const isLook = (l) => !!l && num(30, 130)(l.bright) && num(0, 24)(l.blur) && num(0, 200)(l.color);
@@ -71,6 +73,11 @@ function clean(raw, defaults) {
   for (const [id] of HOLIDAYS) { if (h.picks && typeof h.picks[id] === 'string' && PICK(h.picks[id])) s.holiday.picks[id] = h.picks[id]; if (h.applied === id) s.holiday.applied = id; }
   if (isLyrics(raw.lyrics)) { const l = raw.lyrics; s.lyrics = { on: l.on, place: l.place, lines: l.lines, size: l.size, clear: l.clear, tint: l.tint }; }
   s.shifts = Object.fromEntries(Object.entries(raw.shifts && typeof raw.shifts === 'object' ? raw.shifts : {}).filter(([k, v]) => /^[\w-]{1,80}$/.test(k) && k !== '__proto__' && isShift(v) && v).slice(-500));
+  { const ids = new Set(); s.tvMine = (Array.isArray(raw.tvMine) ? raw.tvMine : []).filter((c) => TV.isMine(c) && !ids.has(c.id) && ids.add(c.id)).slice(0, 60).map((c) => ({ id: c.id, name: c.name, url: c.url })); }
+  for (const k of ['tv', 'music']) if (raw.popAt && isBox(raw.popAt[k])) { const { x, y, width, height } = raw.popAt[k]; s.popAt[k] = { x, y, width, height }; }
+  { const ids = new Set(); s.pods = (Array.isArray(raw.pods) ? raw.pods : []).filter((p) => Pod.isShow(p) && !ids.has(p.id) && ids.add(p.id)).slice(0, 300).map(Pod.show); }
+  s.podAt = Object.fromEntries(Object.entries(raw.podAt && typeof raw.podAt === 'object' ? raw.podAt : {}).filter(([k, v]) => /^[\da-f]{16}$/.test(k) && num(-1, 1e6)(v)).slice(-2000)); // -1 = finished
+  if (Pod.isEpisode(raw.podLast)) s.podLast = Pod.episode(raw.podLast);
   if (text(20)(raw.seenVersion)) s.seenVersion = raw.seenVersion;
   return s;
 }

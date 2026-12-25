@@ -7,7 +7,7 @@ const { Deck } = require('./deck');
 const media = require('./media');
 const os = require('os');
 const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
-const Lyrics = require('./lyrics');
+const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -34,6 +34,8 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   lyrics: { ...Lyrics.DEFAULT }, shifts: {}, // shifts: seconds the words were moved, for each song
   quiet: { on: false, from: '22:00', to: '07:00', level: 0 },
   holiday: { on: false, picks: Object.fromEntries(HOLIDAYS.map((h) => [h[0], h[4]])), applied: '', before: null },
+  pods: [], podAt: {}, podLast: null, podSpeed: 1, // followed shows, how far you got in each episode (-1 = finished), and the last one played
+  tvCity: '', tvMine: [], popTop: true, musicPop: false, popAt: {}, // popAt: where each pop-out window was
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
   keysOn: true, keys: { pause: 'Control+Alt+P', next: 'Control+Alt+N', random: 'Control+Alt+R', mute: 'Control+Alt+M', louder: 'Control+Alt+PageUp', quieter: 'Control+Alt+PageDown' },
 };
@@ -120,14 +122,15 @@ function snapshot() {
   if (target !== 'main' && (store.display !== 'each' || !displays.some((d) => String(d.id) === target))) target = 'main';
   return { ...store, ...describe(viewDeck(), store.on), target, media: `http://localhost:${port}/${media.key}`,
     version: app.getVersion(), installed: INSTALLED, update: updater ? updater.state : { kind: 'idle' }, wall: ((v) => v && v.radio ? { id: v.id, title: v.title, list: v.list, radio: true } : null)(viewDeck().video), musicNow: { ...describe(musicDeck, store.musicOn), error: musicError, video: ((v) => v && { id: v.id, title: v.title, list: v.list, cover: v.cover, file: v.file, audio: v.audio, radio: v.radio, thumb: v.thumb })(musicDeck.video) },
-    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), lyricsNow: lyricsState(), quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
+    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), lyricsNow: lyricsState(), podOn, softer: softer(), tvNow: tv && { id: tv.id, name: tv.name, where: tv.win ? 'window' : 'tab', muted: tv.muted, loading: tv.loading, error: tv.error },
+    tv: { news: TV.NEWS.map((c) => [c[0], c[1]]), sites: TV.SITES.map((c) => [c[0], c[1], c[3]]), cities: Object.entries(TV.CITIES).map(([k, c]) => [k, c[0]]), local: TV.local(store.tvCity).map((c) => [c[0], c[1], c[3]]) }, quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
     browsing: !!browse, pick, signedIn, signin, eqFailed, url: browse ? browse.webContents.getURL() : '', clip,
     videos: store.videos.map(({ items, ...x }) => ({ ...x, count: items ? items.length : 0 })), userPaused,
     displays: displays.map((d, i) => ({ id: d.id, main: i === 0, name: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} x ${Math.round(d.size.height * d.scaleFactor)})` })) };
 }
 function push() {
-  const s = [ui, mini].some((w) => w && !w.isDestroyed()) ? snapshot() : null;
-  for (const w of [ui, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', s);
+  const all = [ui, mini, ...pops()], s = all.some((w) => w && !w.isDestroyed()) ? snapshot() : null;
+  for (const w of all) if (w && !w.isDestroyed()) w.webContents.send('state', s);
   if (tray) tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Backdrop', click: showUi },
     { label: userPaused ? 'Resume' : 'Pause', enabled: store.on || store.musicOn, click: actions.pause },
@@ -137,6 +140,7 @@ function push() {
     { label: 'Random song', click: () => actions.random() },
     { label: 'Random wallpaper', click: () => actions.randomScene() },
     { label: 'Stop music', enabled: store.musicOn, click: () => { stopMusic(); push(); } },
+    { label: podOn ? 'Pause podcast' : 'Play podcast', visible: !!store.podLast, click: () => podTell('toggle') },
     { label: 'Turn wallpaper off', enabled: store.on, click: turnOff },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
@@ -155,8 +159,11 @@ function inset(displayId) {
   return { l: share(w.x - b.x, b.width), t: share(w.y - b.y, b.height), r: share(b.x + b.width - w.x - w.width, b.width), b: share(b.y + b.height - w.y - w.height, b.height) };
 }
 
+let podOn = false; // a podcast is playing
+const talking = () => podOn || !!(tv && !tv.muted); // the TV or a podcast has the sound
+const softer = () => sleepDim * (quietNow ? store.quiet.level / 100 : 1);
 function configure() {
-  const heard = audible(), volume = (d) => (d === heard && store.sound && !browse ? Math.round(store.volume * sleepDim * (quietNow ? store.quiet.level / 100 : 1)) : 0);
+  const heard = audible(), volume = (d) => (d === heard && store.sound && !browse && !talking() ? Math.round(store.volume * softer()) : 0);
   const accent = Theme.colors(store.theme).go;
   const tell = (p, more) => {
     const c = p.win.isDestroyed() ? null : p.deck.config('/' + media.key); if (!c) return;
@@ -165,17 +172,18 @@ function configure() {
   };
   papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p), lyrics: lyricsStyle(p) }));
   if (musicPaper) {
-    tell(musicPaper, { mini: true, fit: 'fit', accent });
+    tell(musicPaper, { mini: !musicPaper.pop, fit: 'fit', accent });
     // Your own songs have no picture, so their player can stay out of sight. YouTube's has to be visible.
-    const hide = store.hideOwn && !!(musicDeck.video && musicDeck.video.audio);
-    if (!musicPaper.win.isDestroyed() && musicPaper.hidden !== hide) { musicPaper.hidden = hide; if (hide) musicPaper.win.hide(); else musicPaper.win.showInactive(); }
+    const hide = !musicPaper.pop && store.hideOwn && !!(musicDeck.video && musicDeck.video.audio);
+    if (!musicPaper.pop && !musicPaper.win.isDestroyed() && musicPaper.hidden !== hide) { musicPaper.hidden = hide; if (hide) musicPaper.win.hide(); else musicPaper.win.showInactive(); }
   }
   lyricsNow();
   push();
 }
 
+const cornerPlayer = () => !!musicPaper && !musicPaper.hidden && !musicPaper.pop; // the music player is taking up a corner of the desktop
 const clockFor = (p) => store.clock.on && { corner: store.clock.corner, h24: store.clock.h24, date: store.clock.date, weather: store.clock.weather ? weather : null,
-  lift: !!musicPaper && !musicPaper.hidden && store.corner === store.clock.corner && p.displayId === screen.getPrimaryDisplay().id }; // make room for the music player
+  lift: cornerPlayer() && store.corner === store.clock.corner && p.displayId === screen.getPrimaryDisplay().id }; // make room for the music player
 /** The page frame that makes the sound: YouTube's player, or our own page for a video file. */
 function soundFrame(d = audible()) {
   const p = windowOf(d); if (!p || p.win.isDestroyed()) return null;
@@ -206,7 +214,7 @@ async function vizLoop() {
   let showing = false;
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   for (;;) {
-    const d = audible(), go = store.viz && store.sound && !browse && papers.length > 0 && !covered && saver === 'play' && d.status.kind === 'playing' && !isPaused(d);
+    const d = audible(), go = store.viz && store.sound && !browse && !talking() && papers.length > 0 && !covered && saver === 'play' && d.status.kind === 'playing' && !isPaused(d);
     let l = null;
     if (go) { const f = soundFrame(); try { l = f && await Promise.race([f.executeJavaScript(EQ.levels), sleep(500)]); } catch { /* the player is changing */ } }
     if (l || showing) papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send('levels', l || null); });
@@ -224,7 +232,7 @@ const toPapers = (name, data) => papers.forEach((p) => { if (!p.win.isDestroyed(
 /** Where and how the words show on one screen, leaving room for whatever else sits on that edge. */
 function lyricsStyle(p) {
   const l = store.lyrics; if (!l.on) return null;
-  const [v] = l.place, edge = v === 't' ? 'top' : 'bottom', c = clockFor(p), player = !!musicPaper && !musicPaper.hidden && store.corner === l.place && p.displayId === screen.getPrimaryDisplay().id;
+  const [v] = l.place, edge = v === 't' ? 'top' : 'bottom', c = clockFor(p), player = cornerPlayer() && store.corner === l.place && p.displayId === screen.getPrimaryDisplay().id;
   const lift = v === 'm' ? 0 : (player ? 212 : 0) + (c && c.corner === l.place ? 190 : 0);
   return { place: l.place, lines: l.lines, size: l.size, clear: l.clear, tint: l.tint, base: Theme.colors(store.theme).deep, lift, over: v !== 'm' && store.viz && (store.vizStyle === 'bars' || store.vizStyle === 'wave') && store.vizPlace === edge };
 }
@@ -272,7 +280,7 @@ function showName(d) {
   const v = d.video;
   if (!store.songName || d.seq === namedSeq || !d.now || !d.now.title || !(d === musicDeck || v.id === 'radio' || v.list || v.kind === 'song')) return;
   namedSeq = d.seq;
-  const taken = [store.clock.on && store.clock.corner, musicPaper && !musicPaper.hidden && store.corner];
+  const taken = [store.clock.on && store.clock.corner, cornerPlayer() && store.corner];
   const free = ['bl', 'br', 'tl', 'tr'].filter((c) => !taken.includes(c)), l = store.lyrics;
   const corner = free.find((c) => !l.on || c[0] !== l.place[0]) || free.find((c) => c !== l.place) || free[0]; // away from the lyrics if there's room
   papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send('song', { title: d.now.title, corner, lift: store.viz && store.vizStyle !== 'circle' && store.vizPlace === (corner[0] === 'b' ? 'bottom' : 'top') }); });
@@ -346,7 +354,7 @@ function openPapers() {
     catch (e) { closePapers(); store.on = false; mainDeck.reset(); mainDeck.status = { kind: 'error', text: e.message + NO_LAYER }; return push(); }
     paper.win.loadURL(`http://localhost:${port}/`);
   }
-  if (musicPaper && !musicPaper.win.isDestroyed()) { try { settle(musicPaper, musicRect()); } catch { /* tick puts it back */ } } // keep it above the new wallpaper
+  if (musicPaper && !musicPaper.pop && !musicPaper.win.isDestroyed()) { try { settle(musicPaper, musicRect()); } catch { /* tick puts it back */ } } // keep it above the new wallpaper
   push();
 }
 function turnOff() { store.on = false; userPaused = false; save(); closePapers(); [mainDeck, ...Object.values(screenDecks)].forEach((d) => { d.reset(); d.notice = ''; }); push(); }
@@ -361,6 +369,15 @@ function openMusic() {
   closeMusic();
   if (!store.musicOn || !musicDeck.video) { store.musicOn = false; return push(); }
   musicDeck.reload();
+  if (store.musicPop) {
+    const w = popWindow('music', 'Backdrop music', stopMusic), view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'wallpaper-preload.js'), backgroundThrottling: false, sandbox: true, session: ses } }), wc = view.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' })); wc.on('will-navigate', (e) => e.preventDefault());
+    wc.on('render-process-gone', () => setTimeout(() => { if (musicPaper && musicPaper.shell === w) openMusic(); }, 1500));
+    // Looks like an ordinary player window to the rest of the app
+    musicPaper = { pop: true, shell: w, displayId: 0, parent: 0, deck: musicDeck, win: { webContents: wc, isDestroyed: () => w.isDestroyed() || wc.isDestroyed(), destroy: () => dropPop(w, view) } };
+    fillPop(w, view); wc.loadURL(`http://localhost:${port}/`);
+    return configure();
+  }
   const r = musicRect(), p = { win: null, displayId: 0, parent: 0, deck: musicDeck };
   p.win = desktopWindow(r, 'Backdrop music', () => { if (musicPaper === p) openMusic(); });
   musicPaper = p;
@@ -368,12 +385,142 @@ function openMusic() {
   p.win.loadURL(`http://localhost:${port}/`);
   configure();
 }
+/** You started a song, so it gets the sound. */
+function takeSound() { podTell('pause'); if (tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } }
 function playMusic(v) {
+  takeSound();
   musicError = ''; userPaused = false; musicDeck.fails = 0; musicDeck.begin(v);
   store.sound = true; store.musicOn = true; save();
   if (musicPaper) configure(); else openMusic();
 }
 function stopMusic() { store.musicOn = false; save(); closeMusic(); musicDeck.reset(); configure(); applyEq(); }
+
+/* ---- pop-out windows: a slim bar with buttons, and the player under it ---- */
+const STRIP = 46;
+const pops = () => [tv && tv.win, musicPaper && musicPaper.shell].filter((w) => w && !w.isDestroyed());
+function popWindow(kind, title, closed) {
+  const at = store.popAt[kind], seen = at && screen.getAllDisplays().some(({ workArea: a }) => at.x + at.width > a.x + 80 && at.x < a.x + a.width - 80 && at.y >= a.y - 10 && at.y < a.y + a.height - 80);
+  const a = screen.getPrimaryDisplay().workArea, w = 560, h = 398;
+  const win = new BrowserWindow({ ...(seen ? at : { x: a.x + a.width - w - 24, y: kind === 'tv' ? a.y + 24 : a.y + a.height - h - 24, width: w, height: h }), minWidth: 430, minHeight: 240, title, icon: ICON, alwaysOnTop: store.popTop, autoHideMenuBar: true, fullscreenable: true,
+    backgroundColor: Theme.colors(store.theme).bg, webPreferences: { preload: path.join(__dirname, 'ui-preload.js'), sandbox: true } });
+  win.removeMenu(); win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.on('page-title-updated', (e) => e.preventDefault());
+  let t; const keep = () => { clearTimeout(t); t = setTimeout(() => { if (!win.isDestroyed() && !win.isFullScreen() && !win.isMaximized() && !win.isMinimized()) { store.popAt = { ...store.popAt, [kind]: win.getBounds() }; save(); } }, 500); };
+  win.on('move', keep); win.on('resize', keep);
+  win.on('close', () => { if (!quitting && !win.dropped) closed(); }); // closed with its X
+  win.loadFile(path.join(__dirname, 'pop.html'), { hash: kind });
+  return win;
+}
+function fillPop(win, view) {
+  const size = () => { if (win.isDestroyed() || !win.contentView.children.includes(view)) return; const [w, h] = win.getContentSize(), top = win.whole ? 0 : STRIP; view.setBounds({ x: 0, y: top, width: w, height: Math.max(0, h - top) }); };
+  win.contentView.addChildView(view); view.setVisible(true); win.fit = size; win.on('resize', size); size();
+}
+function dropPop(win, view) {
+  win.dropped = true;
+  if (!win.isDestroyed()) { if (win.contentView.children.includes(view)) win.contentView.removeChildView(view); setImmediate(() => { if (!win.isDestroyed()) win.destroy(); }); }
+  if (view && !view.webContents.isDestroyed()) view.webContents.close();
+}
+/** Where the player is in the song, so moving it doesn't start the song over. */
+async function songTime(d) {
+  const p = windowOf(d), seq = d.seq; if (!p || p.win.isDestroyed() || d.resolving) return 0;
+  let t = 0; try { t = await Promise.race([p.win.webContents.executeJavaScript('(() => { const p = active(); return p ? p.getCurrentTime() : 0; })()'), new Promise((ok) => setTimeout(ok, 800, 0))]); } catch { /* the page is changing */ }
+  return d.seq === seq && Number.isFinite(t) && t > 2 ? t : 0;
+}
+let popping = false;
+async function popMusic(out) {
+  if (popping) return; popping = true;
+  try {
+    const t = await songTime(audible());
+    if (store.musicOn) { if (store.musicPop === out) return; store.musicPop = out; save(); openMusic(); }
+    else { // the song is playing as the wallpaper: the wallpaper stays and the pop-out takes over the sound
+      const v = mainDeck.video, n = mainDeck.now; if (!out || !store.on || !v || !n || v.id === 'scene' || v.kind === 'scene') return;
+      takeSound(); musicError = ''; musicDeck.fails = 0;
+      if (v.radio) { radioFor('music').tune(store.radio); store.music = 'radio'; musicDeck.resolving = null; musicDeck.queue = [n.id]; musicDeck.show(0); }
+      else if (v.list) { store.music = v.id; musicDeck.resolving = null; musicDeck.fill(v, n.id); }
+      else musicDeck.begin(v);
+      store.musicPop = true; store.sound = true; store.musicOn = true; save(); openMusic();
+    }
+    musicDeck.from = t; configure();
+  } finally { popping = false; }
+}
+
+/* ---- podcasts: found and read here, played by the app's window ---- */
+const podTell = (what) => { if (ui && !ui.isDestroyed()) ui.webContents.send('pod', what); };
+async function getText(url, most = 30e6) {
+  const r = await net.fetch(url, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(String(r.status));
+  const parts = []; let n = 0; for await (const c of r.body) { n += c.length; if (n > most) break; parts.push(Buffer.from(c)); } // a cut-off feed still has its newest episodes
+  return new TextDecoder(/charset=["']?iso-8859-1/i.test(r.headers.get('content-type') || '') ? 'latin1' : 'utf-8').decode(Buffer.concat(parts));
+}
+const NO_PODS = "Couldn't reach the podcast directory. Check your internet connection.";
+
+/* ---- live TV ---- */
+let tv = null, tvSes = null, tvSlot = null; // tv: { id, name, url, view, win (when popped out), muted, loading, error }
+function openTvSession() {
+  tvSes = session.fromPartition('persist:tv');
+  tvSes.setPermissionRequestHandler((_w, p, cb) => cb(p === 'fullscreen'));
+  tvSes.setUserAgent(tvSes.getUserAgent().replace(/ (backdrop|Electron)\/\S+/gi, ''));
+}
+const web = (u) => /^https?:\/\//i.test(u);
+function openTv(c) {
+  if (tv) { tv.id = c.id; tv.name = c.name; tv.url = c.url; }
+  else {
+    const view = new WebContentsView({ webPreferences: { session: tvSes, sandbox: true, backgroundThrottling: false } }), wc = view.webContents, t = tv = { ...c, view, win: null, muted: false };
+    view.setBackgroundColor('#000000'); view.setVisible(false); textMenu(wc);
+    // Links meant for a new window open in place, unless they lead to another site, which is nearly always an advert
+    wc.setWindowOpenHandler(({ url }) => { try { const tail = (h) => h.split('.').slice(-2).join('.'); if (web(url) && tail(new URL(url).hostname) === tail(new URL(wc.getURL()).hostname)) wc.loadURL(url).catch(() => {}); } catch { /* not a web address */ } return { action: 'deny' }; });
+    wc.on('will-navigate', (e, u) => { if (!web(u)) e.preventDefault(); });
+    wc.on('did-start-navigation', (d) => { if (tv === t && d.isMainFrame && !d.isSameDocument) { t.error = ''; } });
+    wc.on('did-stop-loading', () => { if (tv === t && !t.finding && t.loading) { t.loading = false; placeTv(); push(); } });
+    wc.on('dom-ready', () => { if (tv === t && !t.finding && !t.error) { t.loading = false; placeTv(); push(); } });
+    wc.on('did-fail-load', (_e, code, _d, _u, main) => { if (tv === t && main && code !== -3) { t.loading = false; t.error = "That channel didn't open. Check your internet connection, or try it in your browser."; placeTv(); push(); } });
+    wc.on('did-navigate-in-page', (_e, u) => { if (tv === t && u.startsWith(`http://localhost:${port}/tv`) && u.endsWith('#ended')) setTimeout(() => { if (tv === t) tune(); }, 3000); }); // the stream was replaced by a new one
+    wc.on('render-process-gone', () => setTimeout(() => { if (tv === t) tune(); }, 1500));
+    const whole = (on) => { const w = t.win || ui; if (tv !== t || !w || w.isDestroyed()) return; w.whole = on; if (w.isFullScreen() !== on) w.setFullScreen(on); if (t.win) w.fit(); else placeTv(); };
+    wc.on('enter-html-full-screen', () => whole(true)); wc.on('leave-html-full-screen', () => whole(false));
+    ui.contentView.addChildView(view);
+  }
+  if (!tv.muted) podTell('pause');
+  tune(); configure();
+}
+/** Opens the channel's address. A YouTube channel is asked which stream is on air right now. */
+async function tune() {
+  const t = tv, k = TV.kind(t.url), asked = t.asked = {}; t.loading = true; t.error = ''; t.finding = true; placeTv(); push();
+  let url = k.page || k.live, id = k.video || null;
+  if (k.live) {
+    try { const r = await net.fetch(k.live, { signal: AbortSignal.timeout(12000) }); id = TV.liveId(await r.text()); } catch { /* the page itself will show what's wrong */ }
+    if (tv !== t || t.asked !== asked) return;
+  }
+  if (id) url = `http://localhost:${port}/tv?v=${id}`;
+  t.finding = false; t.view.webContents.setAudioMuted(t.muted);
+  t.view.webContents.loadURL(url).catch(() => {});
+}
+/** Puts the picture where the window left room for it. Hidden while another tab is open; the sound goes on. */
+function placeTv() {
+  if (!tv) return;
+  const ready = !tv.loading && !tv.error;
+  if (tv.win) { tv.view.setVisible(ready); return; }
+  if (!ui || ui.isDestroyed()) return;
+  const [w, h] = ui.getContentSize();
+  if (ui.whole) tv.view.setBounds({ x: 0, y: 0, width: w, height: h }); else if (tvSlot) tv.view.setBounds(tvSlot);
+  tv.view.setVisible(ready && (!!ui.whole || !!tvSlot) && !browse);
+}
+function popTv(out) {
+  if (!tv || !!tv.win === out) return;
+  const wc = tv.view.webContents;
+  const move = () => {
+    if (!tv || tv.view.webContents !== wc) return;
+    if (out) { ui.contentView.removeChildView(tv.view); tv.win = popWindow('tv', `TV: ${tv.name}`, closeTv); fillPop(tv.win, tv.view); }
+    else { const w = tv.win; w.dropped = true; w.contentView.removeChildView(tv.view); tv.win = null; showUi(); ui.contentView.addChildView(tv.view); setImmediate(() => { if (!w.isDestroyed()) w.destroy(); }); }
+    placeTv(); push();
+  };
+  move();
+}
+function closeTv() {
+  if (!tv) return;
+  const { view, win } = tv; tv = null;
+  if (win) dropPop(win, view); else { if (ui && !ui.isDestroyed()) { ui.contentView.removeChildView(view); if (ui.whole) { ui.whole = false; ui.setFullScreen(false); } } view.webContents.close(); }
+  configure();
+}
 
 ipcMain.on('wallpaper', (e, type, data) => {
   const p = [...papers, musicPaper].find((x) => x && !x.win.isDestroyed() && x.win.webContents === e.sender);
@@ -479,7 +626,7 @@ function watchSleep() {
   if (!sleepAt) return;
   const left = sleepAt - Date.now();
   if (left <= 0) {
-    sleepAt = 0; if (store.musicOn) stopMusic(); store.sound = false; save();
+    sleepAt = 0; closeTv(); podTell('pause'); if (store.musicOn) stopMusic(); store.sound = false; save();
     sleepDim = 1; return configure();
   }
   const dim = Math.min(1, left / 20000); // the last 20 seconds fade out
@@ -520,7 +667,7 @@ let ticks = 0;
 function tick() {
   holidays(); schedule(); quietHours(); watchLoad(); watchSleep(); getWeather(); if (++ticks % 3 === 0) appRules();
   // Explorer restarted (or Windows rebuilt the desktop): put things back.
-  const gone = (p) => p.win.isDestroyed() || (WIN && !desktop.alive(p.parent));
+  const gone = (p) => p.win.isDestroyed() || (WIN && !p.pop && !desktop.alive(p.parent));
   if (store.on && papers.some(gone)) return openPapers();
   if (store.musicOn && musicPaper && gone(musicPaper)) return openMusic();
   if (!papers.length && !musicPaper) return;
@@ -551,6 +698,7 @@ async function openSession() {
   ses.setUserAgent(ses.getUserAgent().replace(/ (backdrop|Electron)\/\S+/gi, '')); // plain Chrome name, or the site calls it unsupported
   let t; ses.cookies.on('changed', () => { clearTimeout(t); t = setTimeout(checkSignedIn, 400); });
   await checkSignedIn(true);
+  openTvSession();
 }
 async function checkSignedIn(first) {
   const c = await ses.cookies.get({ url: 'https://www.youtube.com', name: 'LOGIN_INFO' });
@@ -586,7 +734,7 @@ function openBrowse(url) {
     wc.on('will-navigate', (e, u) => { if (!siteOk(u)) e.preventDefault(); });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) wc.on(ev, () => setImmediate(notePick));
     ui.contentView.addChildView(browse);
-    sizeBrowse();
+    sizeBrowse(); placeTv();
     configure(); // hushes the wallpaper so you can listen to what you're choosing
   }
   pick = null; signin = null;
@@ -596,7 +744,7 @@ function closeBrowse() {
   if (!browse) return;
   const b = browse; browse = null; pick = null; signin = null;
   if (ui && !ui.isDestroyed()) ui.contentView.removeChildView(b);
-  b.webContents.close();
+  b.webContents.close(); placeTv();
   configure();
 }
 
@@ -610,7 +758,7 @@ function playWallpaper(id) {
   if (papers.length) { assignDecks(); configure(); } else openPapers();
 }
 const thumbs = () => path.join(app.getPath('userData'), 'thumbs');
-const paint = () => { for (const w of [ui, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(Theme.colors(store.theme).bg); };
+const paint = () => { for (const w of [ui, mini, ...pops()]) if (w && !w.isDestroyed()) w.setBackgroundColor(Theme.colors(store.theme).bg); };
 const loginItem = () => { if (WIN && app.isPackaged) app.setLoginItemSettings({ openAtLogin: store.startup, path: process.execPath, args: ['--hidden'] }); };
 
 /* ---- updates ---- */
@@ -665,7 +813,7 @@ const actions = {
     radioFor(where).tune(store.radio);
     if (where === 'music') return playMusic(radioFor('music'));
     // The song's video becomes the wallpaper, and the sound comes from it
-    if (store.musicOn) stopMusic();
+    takeSound(); if (store.musicOn) stopMusic();
     musicError = ''; store.sound = true; target = 'main'; actions.play('radio');
   },
   randomScene(theme) {
@@ -692,6 +840,48 @@ const actions = {
     if (change.id && Object.hasOwn(h.picks, change.id) && PICK(change.pick)) { h.picks[change.id] = change.pick; if (h.applied === change.id) { if (change.pick) h.applied = ''; else { const b = h.before; h.applied = ''; h.before = null; if (b) returnTo(b); } } }
     save(); holidays(true);
   },
+  /* Podcasts */
+  async podSearch(q) {
+    q = String(q || '').trim().slice(0, 800); if (!q) return { error: 'Type the name of a podcast.' };
+    if (/^https?:\/\//i.test(q)) { const feed = Pod.web(q); return feed ? actions.podShow({ id: Pod.feedId(feed), name: 'Podcast', author: '', art: '', feed }) : { error: "That doesn't look like a web address." }; }
+    try { const shows = Pod.found(JSON.parse(await getText(Pod.searchUrl(q)))); return shows.length ? { shows } : { error: `No podcasts found for "${q.slice(0, 60)}".` }; } catch { return { error: NO_PODS }; }
+  },
+  async podTop() { try { return { shows: Pod.top(JSON.parse(await getText(Pod.TOP))) }; } catch { return { error: NO_PODS }; } },
+  async podShow(s) {
+    if (!Pod.isShow(s)) return { error: "That podcast can't be opened." }; s = Pod.show(s);
+    try {
+      if (!s.feed) { const hit = Pod.found(JSON.parse(await getText(Pod.lookupUrl(s.id))))[0]; if (!hit) return { error: "That show only plays in Apple's own app." }; s.feed = hit.feed; }
+      const f = Pod.parse(await getText(s.feed), s.feed); if (!f) return { error: "That address isn't a podcast feed." };
+      s = { ...s, name: s.name === 'Podcast' ? f.name : s.name, author: s.author || f.author, art: s.art || f.art };
+      return { show: s, episodes: f.episodes };
+    } catch { return { error: "Couldn't load that podcast. Try again in a minute." }; }
+  },
+  podFollow(s, on) { if (!Pod.isShow(s)) return; store.pods = store.pods.filter((x) => x.id !== s.id); if (on && store.pods.length < 300) store.pods.unshift(Pod.show(s)); save(); },
+  podStart(e) { if (!Pod.isEpisode(e)) return; store.podLast = Pod.episode(e); save(); },
+  podMark(key, t) { if (!/^[\da-f]{16}$/.test(key) || !Number.isFinite(t) || t < -1 || t > 1e6) return; delete store.podAt[key]; store.podAt[key] = Math.round(t); const k = Object.keys(store.podAt); if (k.length > 2000) delete store.podAt[k[0]]; save(); },
+  podPlaying(on) { if (podOn === !!on) return; podOn = !!on; if (podOn && tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } configure(); },
+  /* TV */
+  tv(id) {
+    const c = TV.find(id, store.tvCity, store.tvMine); if (!c) return;
+    if (c.outside) { shell.openExternal(c.url); return; }
+    openTv({ id: c.id, name: c.name, url: c.url }); if (tv.win) tv.win.setTitle(`TV: ${c.name}`);
+  },
+  tvStop: closeTv,
+  tvAgain() { if (tv) tune(); },
+  tvMute() { if (!tv) return; tv.muted = !tv.muted; if (!tv.muted) podTell('pause'); tv.view.webContents.setAudioMuted(tv.muted); configure(); },
+  tvOutside() { if (!tv) return; const u = tv.url; closeTv(); shell.openExternal(u); },
+  tvSlot(r) { tvSlot = r && ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(r[k]) && r[k] >= 0 && r[k] < 20000) ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; placeTv(); },
+  tvAdd(name, link) {
+    const url = TV.address(link); name = String(name || '').trim().slice(0, 40);
+    if (!url) return { error: 'Paste the web address of the station\'s live page.' };
+    if (!name) name = new URL(url).hostname.replace(/^www\./, '').slice(0, 40);
+    if (store.tvMine.length >= 60) return { error: 'That list is full. Remove a channel first.' };
+    if (store.tvMine.some((c) => c.url === url)) return { error: 'That one is already in your list.' };
+    store.tvMine.push({ id: 'm' + Date.now().toString(36), name, url }); save();
+  },
+  tvRemove(id) { store.tvMine = store.tvMine.filter((c) => c.id !== id); save(); if (tv && tv.id === id) closeTv(); },
+  popOut(what) { if (what === 'tv') return popTv(true); if (what === 'music') return popMusic(true); },
+  popIn(what) { if (what === 'tv') return popTv(false); if (what === 'music') return popMusic(false); },
   hideMini() { if (mini && !mini.isDestroyed()) mini.hide(); },
   openMain() { actions.hideMini(); showUi(); },
   /** Keeps the random song that's playing now. */
@@ -761,7 +951,7 @@ const actions = {
     const next = clean(raw.data, DEFAULTS);
     const go = await dialog.showMessageBox(ui, { type: 'question', buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1, message: `Replace everything in Backdrop with this backup?`, detail: `It has ${next.videos.length} saved wallpapers and songs. What you have now will be replaced.` });
     if (go.response !== 0) return;
-    turnOff(); stopMusic(); next.videos.forEach((v) => { if (v.file && !fs.existsSync(path.join(thumbs(), v.id + '.jpg'))) delete v.thumb; });
+    turnOff(); stopMusic(); closeTv(); next.videos.forEach((v) => { if (v.file && !fs.existsSync(path.join(thumbs(), v.id + '.jpg'))) delete v.thumb; });
     store = { ...next, startup: store.startup, seenVersion: store.seenVersion }; save();
     radios = {}; ruleNow = ''; bindKeys(); paint(); if (store.on) openPapers(); push();
     const gone = next.videos.filter((v) => v.file && !fs.existsSync(v.file)).length;
@@ -904,7 +1094,8 @@ const actions = {
     if (key === 'keysOn') { bindKeys(); return; }
     if (key === 'viz') applyEq();
     if (key === 'autoUpdate' && value) updater.check();
-    if (key === 'corner' && musicPaper) { try { settle(musicPaper, musicRect()); if (!WIN) musicPaper.win.setBounds(musicRect()); } catch { /* tick puts it back */ } }
+    if (key === 'popTop') pops().forEach((w) => w.setAlwaysOnTop(value));
+    if (key === 'corner' && musicPaper && !musicPaper.pop) { try { settle(musicPaper, musicRect()); if (!WIN) musicPaper.win.setBounds(musicRect()); } catch { /* tick puts it back */ } }
     if (key === 'eq') { applyEq(); return; }
     if (key === 'startup') loginItem();
     if (key === 'theme') paint();
@@ -914,9 +1105,10 @@ const actions = {
   },
 };
 const MINI = new Set(['state', 'pause', 'next', 'musicNext', 'random', 'randomScene', 'fav', 'on', 'hideMini', 'openMain']); // all the small panel may do
+const POP = new Set(['state', 'pause', 'musicNext', 'tvMute', 'popIn']);
 ipcMain.handle('ui', async (e, name, ...args) => {
   const from = (w) => w && !w.isDestroyed() && e.sender === w.webContents;
-  if (!Object.hasOwn(actions, name) || !(from(ui) || (from(mini) && (MINI.has(name) || (name === 'set' && ['sound', 'volume'].includes(args[0])))))) return;
+  if (!Object.hasOwn(actions, name) || !(from(ui) || (pops().some(from) && (POP.has(name) || (name === 'set' && ['popTop', 'volume'].includes(args[0])))) || (from(mini) && (MINI.has(name) || (name === 'set' && ['sound', 'volume'].includes(args[0])))))) return;
   const r = await actions[name](...args);
   push();
   return { ...(r || {}), state: snapshot() };
@@ -961,8 +1153,8 @@ function showUi() {
   ui.removeMenu();
   textMenu(ui.webContents);
   ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  ui.on('close', (e) => { if (!quitting) { e.preventDefault(); closeBrowse(); ui.hide(); } });
-  ui.on('resize', sizeBrowse);
+  ui.on('close', (e) => { if (!quitting) { e.preventDefault(); closeBrowse(); if (tv && !tv.win) closeTv(); ui.hide(); } });
+  ui.on('resize', () => { sizeBrowse(); if (ui.whole) placeTv(); });
   ui.on('focus', async () => { // coming back from your browser with a copied YouTube link: put it in the box
     const t = await copied();
     if (t === clipSeen || t.length > 500) return;
@@ -991,7 +1183,7 @@ else {
     // A download that finished earlier goes in now, before anything is on screen.
     if (store.autoUpdate && await updateNow(process.argv.includes('--hidden') ? 'hidden' : 'window')) return;
     if (store.seenVersion !== app.getVersion()) { store.seenVersion = app.getVersion(); save(); }
-    port = await media.serve({ page: fs.readFileSync(path.join(__dirname, 'wallpaper.html')), find: (id) => (byId(id) || {}).file, thumbs: thumbs() });
+    port = await media.serve({ page: fs.readFileSync(path.join(__dirname, 'wallpaper.html')), tv: fs.readFileSync(path.join(__dirname, 'tv.html')), find: (id) => (byId(id) || {}).file, thumbs: thumbs() });
     await openSession();
     tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
     tray.setToolTip('Backdrop'); tray.on('click', toggleMini); if (!app.isPackaged) globalThis.testTray = tray; tray.on('double-click', () => actions.openMain());

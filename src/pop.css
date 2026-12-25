@@ -1,0 +1,5 @@
+body{overflow:hidden}
+#strip{height:46px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--panel);border-bottom:1.5px solid var(--line)}
+#strip button{height:30px;padding:0 10px;font-size:13px}#strip .check{gap:6px;font-size:13px;white-space:nowrap}#strip input[type=range]{width:78px;flex:0 1 78px;min-width:40px}
+#name{flex:1;min-width:0;margin:0;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#wait{margin:auto;padding:24px;color:var(--dim);text-align:center}

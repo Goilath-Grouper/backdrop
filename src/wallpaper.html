@@ -77,7 +77,7 @@ function apply() {
   if (cfg.volume > 0) { player.unMute(); player.setVolume(cfg.volume); } else player.mute();
   if (loadedSeq !== cfg.seq) {
     loadedSeq = cfg.seq; ended = null;
-    player.loadVideoById({ videoId: cfg.id, startSeconds: cfg.start || 0 });
+    player.loadVideoById({ videoId: cfg.id, startSeconds: cfg.from || cfg.start || 0 });
   }
   if (cfg.paused) player.pauseVideo(); else player.playVideo();
 }

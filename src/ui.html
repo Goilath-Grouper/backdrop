@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Backdrop</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com http://localhost:*; media-src http://localhost:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: http:; media-src https: http:">
 <link rel="stylesheet" href="ui.css"></head><body>
 <form id="add"><label for="link">Paste a YouTube link, or type what to search for</label>
 <div class="row"><input id="link" autocomplete="off" spellcheck="false" placeholder="Link, artist, song or mood"><button type="button" id="pasteLink">Paste</button><button type="button" id="goMusic" hidden>Play as music</button><button class="main" id="go">Search</button><button type="button" id="more" aria-expanded="false" aria-controls="extra1">More</button></div>
@@ -13,16 +13,16 @@
 <div class="row addr"><label for="url">Web link</label><input id="url" readonly><button type="button" id="copyUrl">Copy</button></div>
 <div class="row pick"><p id="picked" role="status"></p><button type="button" id="useSong">Use this video</button><button type="button" id="useMusic">Play as music</button><button type="button" class="main" id="useList">Use whole playlist</button></div></div>
 <nav id="nav"><div role="tablist" aria-label="Sections">
-  <button role="tab" id="tab-walls" aria-controls="walls" aria-selected="true">Wallpapers</button><button role="tab" id="tab-soundp" aria-controls="soundp" aria-selected="false">Sound</button><button role="tab" id="tab-lookp" aria-controls="lookp" aria-selected="false">Look</button><button role="tab" id="tab-setp" aria-controls="setp" aria-selected="false">Settings</button></div>
+  <button role="tab" id="tab-walls" aria-controls="walls" aria-selected="true">Wallpapers</button><button role="tab" id="tab-tvp" aria-controls="tvp" aria-selected="false">TV</button><button role="tab" id="tab-podp" aria-controls="podp" aria-selected="false">Podcasts</button><button role="tab" id="tab-soundp" aria-controls="soundp" aria-selected="false">Sound</button><button role="tab" id="tab-lookp" aria-controls="lookp" aria-selected="false">Look</button><button role="tab" id="tab-setp" aria-controls="setp" aria-selected="false">Settings</button></div>
   <button id="random" title="Plays a random music video from YouTube">Random song</button>
   <label class="check"><input type="checkbox" id="sound">Play sound</label>
-  <label id="volwrap"><span>Volume</span><input type="range" id="volume" min="5" max="100" step="5"><output id="vol"></output></label></nav>
+  <label id="volwrap"><input type="range" id="volume" aria-label="Volume" min="5" max="100" step="5"><output id="vol"></output></label></nav>
 <main id="walls" role="tabpanel" aria-labelledby="tab-walls">
 <section id="left">
   <div id="targets" class="chips" role="group" aria-label="Screen to set up" hidden></div>
   <div id="now"><div id="screen"><img id="shot" alt="" hidden><div id="icons" aria-hidden="true"><i></i><i></i><i></i></div><div id="bar" aria-hidden="true"></div></div>
     <div id="info"><h1 id="title"></h1><p id="track"></p><p id="status" role="status"></p>
-    <div class="row" id="ctl"><button id="pause">Pause</button><button id="next">Next</button><button id="fav" class="heart" aria-pressed="false">&#9829; Favorite</button><button id="keep">Keep this song</button><button id="off">Turn off</button></div></div></div>
+    <div class="row" id="ctl"><button id="pause">Pause</button><button id="next">Next</button><button id="fav" class="heart" aria-pressed="false">&#9829; Favorite</button><button id="keep">Keep this song</button><button id="popwall">Pop out player</button><button id="off">Turn off</button></div></div></div>
   <div class="row addr" id="linkrow"><label for="nowlink">Web link</label><input id="nowlink" readonly><button id="copyNow">Copy</button><button id="openNow">Open</button></div>
   <div class="row" id="scenebar"><select id="scene" aria-label="Theme for random wallpapers"></select><button id="randomScene">Random wallpaper</button><button id="addFiles">Add video files from this PC</button></div>
   <div id="libhead"><h2>Your wallpapers</h2><div class="row" id="libtools"><input id="libq" type="search" autocomplete="off" placeholder="Find in your list" aria-label="Find in your list"><select id="sort" aria-label="Sort by"><option value="new">Newest first</option><option value="name">By name</option><option value="fav">Favorites first</option></select></div></div>
@@ -47,10 +47,35 @@
     <button id="lookreset">Reset</button></fieldset>
   </details>
 </aside></main>
+<div id="tvp" class="page" role="tabpanel" aria-labelledby="tab-tvp" hidden>
+  <div id="tvbar" hidden><button id="tvback">Back to channels</button><p id="tvname"></p><button id="tvmute">Mute</button><button id="tvagain">Reload</button><button id="tvout">Open in my browser</button><button class="main" id="tvpop">Pop out</button></div>
+  <div id="tvslot" hidden><p id="tvstate" role="status"></p></div>
+  <div id="tvaway" class="panel" hidden><p id="tvawayname"></p><div class="row"><button id="tvin">Put it back in this tab</button><button id="tvstop">Turn TV off</button></div></div>
+  <section class="panel"><h2>Local stations</h2><div class="row two"><label>Your city<select id="tvcity"></select></label></div><div id="tvlocal" class="tiles"></div>
+    <p class="hint">City not here? Zeam below finds the stations near you, or add your station's live page to My channels.</p></section>
+  <section class="panel"><h2>News, live all day</h2><div id="tvnews" class="tiles"></div></section>
+  <section class="panel"><h2>Shows, movies and more stations</h2><div id="tvsites" class="tiles wide"></div></section>
+  <section class="panel"><h2>My channels</h2><div id="tvmine" class="tiles"></div>
+    <form id="tvform" class="row"><input id="tvnewname" maxlength="40" autocomplete="off" placeholder="Name" aria-label="Channel name"><input id="tvlink" autocomplete="off" spellcheck="false" placeholder="Web address of a live page, or a YouTube channel" aria-label="Web address"><button>Add channel</button></form><p id="tvmsg" class="err" role="alert"></p>
+    <p class="hint">All of these are the stations' own free streams, with their own adverts. If one won't play here, use Open in my browser. Your wallpaper and music go quiet while the TV has sound.</p></section>
+</div>
+<div id="podp" class="page" role="tabpanel" aria-labelledby="tab-podp" hidden>
+  <section class="panel" id="podnow" hidden><img id="podart" alt=""><div id="podmid"><p id="podtitle"></p><p id="podfrom"></p>
+    <div class="row" id="podctl"><button id="podback">Back 15 s</button><button class="main" id="podplay">Play</button><button id="podfwd">Skip 30 s</button><label>Speed<select id="podspeed"><option value="0.75">0.75x</option><option value="1">Normal</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label></div>
+    <div id="podline"><span id="podt">0:00</span><input type="range" id="podseek" min="0" max="100" step="1" aria-label="Place in the episode"><span id="podd"></span></div><p id="poderr" class="err" role="alert"></p></div></section>
+  <form id="podform" class="row"><input id="podq" autocomplete="off" spellcheck="false" placeholder="Podcast name or topic, or paste a feed link" aria-label="Find a podcast"><button class="main" id="podgo">Find podcasts</button></form>
+  <p id="podmsg" role="status"></p>
+  <section id="podshow" hidden><div id="podhead"><img id="podhart" alt=""><div><h2 id="podname"></h2><p id="podby"></p><div class="row"><button id="podfollow"></button><button id="podclose">Back</button></div></div></div><ul id="podeps"></ul><button id="podmore">Show more episodes</button></section>
+  <section id="podfound" hidden><div class="podtop"><h2>Results</h2><button id="podclear">Clear results</button></div><div class="shows" id="podres"></div></section>
+  <section id="podmine"><h2>Shows you follow</h2><div class="shows" id="podlist"></div><p class="hint" id="podnone">Follow a show and it stays here.</p></section>
+  <section id="podpop"><h2>Popular now</h2><div class="shows" id="podhot"></div></section>
+  <p class="hint">Podcasts keep playing when you close this window. Pause them from the Backdrop icon near the clock. Your wallpaper and music go quiet while one plays. Shows are found through Apple's podcast directory.</p>
+  <audio id="podsound" preload="none"></audio>
+</div>
 <div id="soundp" class="page" role="tabpanel" aria-labelledby="tab-soundp" hidden>
   <section class="panel" id="musicp"><h2>Separate music</h2>
     <div id="musicrow"><img id="mshot" alt="" hidden><div id="minfo"><p id="mtitle"></p><p id="mtrack"></p><p id="mstatus" role="status"></p>
-      <div class="row"><button id="mnext">Next song</button><button id="mkeep">Keep this song</button><button id="mstop">Stop music</button><button id="mstart">Play again</button></div></div></div>
+      <div class="row"><button id="mnext">Next song</button><button id="mkeep">Keep this song</button><button id="mstop">Stop music</button><button id="mstart">Play again</button><button id="mpop">Pop out</button></div></div></div>
     <div class="row two"><label>Random songs from<select id="genre"></select></label><label>Play them as<select id="randomAs"><option value="wallpaper">Wallpaper with sound</option><option value="music">Separate music</option></select></label><button id="random2" class="main">Play a random song</button><button id="addMusic">Add music files from this PC</button></div>
     <label class="check"><input type="checkbox" id="skipStill">Skip songs that are only a still picture</label>
     <label class="check"><input type="checkbox" id="songName">Show the song's name on the desktop when it starts</label>
@@ -60,7 +85,7 @@
       <label class="check"><input type="checkbox" id="musicInGames">Keep music playing during fullscreen games</label></div>
     <label class="check" id="hidewrap"><input type="checkbox" id="hideOwn">Hide the player for my own music files</label>
     <label class="narrow">Sleep timer <output id="sleepleft"></output><select id="sleep"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label>
-    <p class="hint">When the time is up the sound fades out and stops. The wallpaper stays on.</p></section>
+    <p class="hint">When the time is up the sound fades out and stops, and the TV and podcasts turn off. The wallpaper stays on.</p></section>
   <section class="panel"><h2>Quiet hours</h2><label class="check"><input type="checkbox" id="quieton">Turn the sound down at set times</label>
     <div class="row two"><label>From<input type="time" id="quietfrom"></label><label>Until<input type="time" id="quietto"></label><label>Volume during that time<select id="quietlevel"><option value="0">Off</option><option value="10">Very quiet (10%)</option><option value="25">Quiet (25%)</option><option value="50">Half</option></select></label></div><p id="quietmsg" class="err" role="alert"></p></section>
   <section id="eq" class="panel"><h2>Equalizer <span id="eqstate"></span></h2>

@@ -29,12 +29,13 @@ function sendFile(q, r, file, type) {
 }
 
 /** find(id) -> path of a saved video file; thumbs = folder with its small pictures. Resolves to the port. */
-function serve({ page, find, thumbs }) {
+function serve({ page, tv, find, thumbs }) {
   return new Promise((ok, bad) => {
     const s = http.createServer((q, r) => {
       const no = () => { r.writeHead(404); r.end(); };
       if (!/^(localhost|127\.0\.0\.1):\d+$/.test(q.headers.host || '')) return no();
       if (q.url === '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return r.end(page); }
+      if (/^\/tv\?v=[\w-]{11}$/.test(q.url)) { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return r.end(tv); }
       const m = /^\/([0-9a-f]+)\/([ft])\/(file-[0-9a-f]{16})$/.exec(q.url.split('?')[0]);
       if (!m || m[1] !== key) return no();
       if (m[2] === 't') return sendFile(q, r, path.join(thumbs, m[3] + '.jpg'), 'image/jpeg');

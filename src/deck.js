@@ -22,13 +22,13 @@ ERRORS[150] = ERRORS[101];
 class Deck {
   /** ctx: { store(), save(), selected(), select(id), pool(), changed(deck), gaveUp(deck, text), playing(deck) } */
   constructor(name, ctx) { this.name = name; this.ctx = ctx; this.reset(); }
-  reset() { this.queue = []; this.pos = 0; this.seq = 0; this.resolving = null; this.now = null; this.fails = 0; this.played = 0; this.status = { kind: 'idle' }; }
+  reset() { this.queue = []; this.pos = 0; this.seq = 0; this.resolving = null; this.now = null; this.fails = 0; this.played = 0; this.from = 0; this.status = { kind: 'idle' }; }
   get store() { return this.ctx.store(); }
   get video() { const id = this.ctx.selected(); if (id === 'radio' || id === 'scene') return this.ctx.radio(id); return this.store.videos.find((v) => v.id === id) || null; }
   others() { const v = this.video; return this.ctx.pool().filter((x) => x !== v); }
   canAdvance() { const v = this.video; return !!v && (!!v.radio || (!!v.list && this.queue.length > 1) || this.others().length > 0); }
 
-  show(i) { this.pos = i; this.seq = ++lastSeq; this.played = 0; this.now = { id: this.queue[i], title: '' }; this.status = { kind: 'loading' }; }
+  show(i) { this.pos = i; this.seq = ++lastSeq; this.played = 0; this.from = 0; this.now = { id: this.queue[i], title: '' }; this.status = { kind: 'loading' }; }
   fill(v, first) {
     this.queue = this.store.shuffle ? shuffled(v.items, first) : [...v.items];
     this.show(Math.max(0, this.queue.indexOf(first)));
@@ -70,7 +70,8 @@ class Deck {
     const v = this.video; if (!v) return null;
     return {
       seq: this.seq, id: this.now && this.now.id, resolve: this.resolving, src: v.file ? `${media}/f/${v.id}` : null, ar: v.ar || 0, vertical: !!v.vertical,
-      label: v.audio ? v.title : '', start: v.list ? 0 : v.start || 0, end: v.list ? 0 : v.end || 0,
+      label: v.audio ? v.title : '', from: this.from, // from = where a moved player picks up again
+      start: v.list ? 0 : v.start || 0, end: v.list ? 0 : v.end || 0,
       loop: !this.canAdvance() || (this.name !== 'music' && v.id !== 'radio' && this.store.every > 0),
     };
   }
@@ -96,7 +97,7 @@ class Deck {
     if (type === 'offline') { this.status = { kind: 'error', text: "Can't reach YouTube. Retrying until you're back online." }; return this.ctx.changed(this, true); }
     if (type === 'error') return this.failed(ERRORS[data.code] || `YouTube reported error ${data.code}.`);
     if (type === 'playing' && this.now) {
-      this.status = { kind: 'playing' }; this.fails = 0; this.now.title = data.title || v.title || '';
+      this.status = { kind: 'playing' }; this.fails = 0; this.from = 0; this.now.title = data.title || v.title || '';
       if (!v.list) {
         const was = v.title + '|' + v.duration;
         if (data.title && !v.title) v.title = data.title;
