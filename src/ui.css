@@ -172,3 +172,4 @@ li .tag{left:40px;line-height:20px;top:9px}
 #podhead{display:flex;gap:16px;align-items:center;margin-bottom:14px}#podhead h2{margin:0!important;font-size:20px}#podeps{list-style:none;margin:0 0 14px;padding:0}#podeps li{display:flex;gap:14px;align-items:center;padding:10px 4px;border-top:1px solid color-mix(in srgb,var(--line) 45%,transparent)}#podeps button{flex:0 0 86px;height:32px;padding:0}#podeps div{min-width:0}#podeps span{display:block;overflow-wrap:anywhere}#podeps small{font-size:13px;color:var(--dim)}#podeps .on span{color:var(--go);font-weight:600}
 #podp .hint{margin-top:0}
 .show .blank{aspect-ratio:1}
+#antstate{margin:0 0 12px;font-weight:600}#antstate:empty{display:none}#antlist:not(:empty){margin-bottom:14px}#antform{margin-top:14px;max-width:460px}#antfullw{margin-top:14px}#antp .hint{margin-top:14px}

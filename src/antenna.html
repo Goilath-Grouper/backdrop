@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>TV</title><meta name="referrer" content="no-referrer">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;display:block}#say{position:fixed;inset:0;display:grid;place-items:center;padding:32px;text-align:center;color:#fff;font:18px/1.45 "Segoe UI",system-ui,sans-serif;pointer-events:none}</style></head>
+<body><video id="v" controls autoplay playsinline disablepictureinpicture controlslist="nodownload noplaybackrate"></video><div id="say">Tuning in...</div>
+<script>
+const v = document.getElementById('v'), say = document.getElementById('say'), num = location.search.slice(1);
+let n = 0, timer = null, still = 0, halted = 0;
+function go() { clearTimeout(timer); timer = null; still = 0; v.src = 'a/' + num + '?' + ++n; v.play().catch(() => {}); }
+async function again() { // the stream ended: say why, then try again
+  if (timer) return; timer = setTimeout(go, 5000); let why = ''; try { why = await (await fetch('why')).text(); } catch { /* the app is closing */ }
+  say.textContent = (why || 'The signal dropped out.') + ' Trying again...';
+}
+v.onerror = v.onended = again; v.onplaying = () => { say.textContent = ''; };
+v.onpause = () => { halted = Date.now(); }; v.onplay = () => { if (halted && Date.now() - halted > 3000 && !timer) { halted = 0; say.textContent = 'Going back to live...'; go(); } halted = 0; }; // live TV doesn't wait
+let last = -1; setInterval(() => { if (v.paused || timer) return; if (v.currentTime === last) { if (++still > 20) again(); } else { still = 0; last = v.currentTime; } }, 1000);
+go();
+</script></body></html>

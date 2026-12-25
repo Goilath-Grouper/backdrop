@@ -3,7 +3,7 @@
 const path = require('path');
 const { parseTime } = require('./links');
 const { GENRES, SCENES, HOLIDAYS } = require('./radio');
-const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast');
+const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast'), Antenna = require('./antenna');
 const EQ = require('./eq'), media = require('./media'), Theme = require('./theme');
 const bool = (x) => typeof x === 'boolean', num = (a, b) => (x) => Number.isFinite(x) && x >= a && x <= b, one = (...o) => (x) => o.includes(x);
 const text = (n) => (x) => typeof x === 'string' && x.length <= n, clock = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
@@ -15,7 +15,7 @@ const RULES = {
   corner: CORNERS, every: one(0, 5, 15, 30, 60), fit: one('fill', 'fit'), display: text(40), pauseWhen: one('fullscreen', 'maximized', 'never'),
   radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), scene: one('any', ...Object.keys(SCENES)), skipStill: bool, songName: bool,
   vizStyle: one('bars', 'wave', 'circle', 'glow'), vizPlace: one('bottom', 'middle', 'top'), sort: one('new', 'name', 'fav'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
-  popTop: bool, musicPop: bool, podSpeed: one(0.75, 1, 1.25, 1.5, 1.75, 2), tvCity: one('', ...Object.keys(TV.CITIES)),
+  popTop: bool, antFull: bool, antenna: (h) => h === '' || Antenna.isHost(h), musicPop: bool, podSpeed: one(0.75, 1, 1.25, 1.5, 1.75, 2), tvCity: one('', ...Object.keys(TV.CITIES)),
 };
 const isBox = (b) => !!b && ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(b[k]) && Math.abs(b[k]) < 50000) && b.width >= 300 && b.height >= 180;
 const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x) || (typeof x === 'string' && x.startsWith('s:') && RULES.scene(x.slice(2)));

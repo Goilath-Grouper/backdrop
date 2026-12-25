@@ -7,7 +7,7 @@ const { Deck } = require('./deck');
 const media = require('./media');
 const os = require('os');
 const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
-const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast');
+const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast'), Antenna = require('./antenna');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -35,6 +35,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   quiet: { on: false, from: '22:00', to: '07:00', level: 0 },
   holiday: { on: false, picks: Object.fromEntries(HOLIDAYS.map((h) => [h[0], h[4]])), applied: '', before: null },
   pods: [], podAt: {}, podLast: null, podSpeed: 1, // followed shows, how far you got in each episode (-1 = finished), and the last one played
+  antenna: '', antFull: false, // the TV tuner's address, and whether to keep the full 1080 picture
   tvCity: '', tvMine: [], popTop: true, musicPop: false, popAt: {}, // popAt: where each pop-out window was
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
   keysOn: true, keys: { pause: 'Control+Alt+P', next: 'Control+Alt+N', random: 'Control+Alt+R', mute: 'Control+Alt+M', louder: 'Control+Alt+PageUp', quieter: 'Control+Alt+PageDown' },
@@ -123,7 +124,7 @@ function snapshot() {
   return { ...store, ...describe(viewDeck(), store.on), target, media: `http://localhost:${port}/${media.key}`,
     version: app.getVersion(), installed: INSTALLED, update: updater ? updater.state : { kind: 'idle' }, wall: ((v) => v && v.radio ? { id: v.id, title: v.title, list: v.list, radio: true } : null)(viewDeck().video), musicNow: { ...describe(musicDeck, store.musicOn), error: musicError, video: ((v) => v && { id: v.id, title: v.title, list: v.list, cover: v.cover, file: v.file, audio: v.audio, radio: v.radio, thumb: v.thumb })(musicDeck.video) },
     genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), lyricsNow: lyricsState(), podOn, softer: softer(), tvNow: tv && { id: tv.id, name: tv.name, where: tv.win ? 'window' : 'tab', muted: tv.muted, loading: tv.loading, error: tv.error },
-    tv: { news: TV.NEWS.map((c) => [c[0], c[1]]), sites: TV.SITES.map((c) => [c[0], c[1], c[3]]), cities: Object.entries(TV.CITIES).map(([k, c]) => [k, c[0]]), local: TV.local(store.tvCity).map((c) => [c[0], c[1], c[3]]) }, quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
+    tv: { news: TV.NEWS.map((c) => [c[0], c[1]]), sites: TV.SITES.map((c) => [c[0], c[1], c[3]]), cities: Object.entries(TV.CITIES).map(([k, c]) => [k, c[0]]), antenna: { ...ant, channels: ant.channels.map((c) => ['ant-' + c.num, `${c.num} ${c.name}`.trim()]) }, local: TV.local(store.tvCity).map((c) => [c[0], c[1], c[3]]) }, quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
     browsing: !!browse, pick, signedIn, signin, eqFailed, url: browse ? browse.webContents.getURL() : '', clip,
     videos: store.videos.map(({ items, ...x }) => ({ ...x, count: items ? items.length : 0 })), userPaused,
     displays: displays.map((d, i) => ({ id: d.id, main: i === 0, name: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} x ${Math.round(d.size.height * d.scaleFactor)})` })) };
@@ -454,6 +455,43 @@ async function getText(url, most = 30e6) {
 const NO_PODS = "Couldn't reach the podcast directory. Check your internet connection.";
 
 /* ---- live TV ---- */
+/* An HDHomeRun tuner box on the home network brings in real antenna channels */
+let ant = { kind: 'idle', name: '', channels: [], percent: 0, found: 0, error: '' }, antWhy = '';
+const FFMPEG = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg.exe') : process.env.BACKDROP_FFMPEG || 'ffmpeg';
+async function antFind(typed) {
+  if (ant.kind === 'looking' || ant.kind === 'scanning') return;
+  ant = { ...ant, kind: 'looking', error: '' }; push();
+  try {
+    const t = typed ? await Antenna.meet(typed) : await Antenna.find(store.antenna);
+    if (!t) { ant = { ...ant, kind: 'none', channels: [], error: typed ? "There's no HDHomeRun at that address." : "No tuner found. Check that it's plugged into your router and its light is on." }; return push(); }
+    if (store.antenna !== t.host) { store.antenna = t.host; save(); }
+    ant = { ...ant, kind: 'found', name: t.name, channels: await Antenna.lineup(t.host) }; push();
+    if ((await Antenna.progress(t.host)).busy) antScan(true);
+  } catch { ant = { ...ant, kind: ant.kind === 'found' ? 'found' : 'none', error: ant.kind === 'found' ? '' : "The tuner didn't answer. Try again in a minute." }; push(); }
+}
+async function antScan(already) {
+  const host = store.antenna; if (!host || ant.kind === 'scanning') return;
+  ant = { ...ant, kind: 'scanning', percent: 0, found: 0, error: '' }; push();
+  try {
+    if (!already) await Antenna.scan(host);
+    for (let quiet = 0, i = 0; quiet < 2 && i < 900; i++) { // it takes a few minutes
+      await new Promise((ok) => setTimeout(ok, 1500)); const p = await Antenna.progress(host);
+      quiet = p.busy ? 0 : quiet + 1; if (p.busy) { ant = { ...ant, percent: p.percent, found: p.found }; push(); }
+    }
+    const list = await Antenna.lineup(host); ant = { ...ant, kind: 'found', channels: list, error: list.length ? '' : 'The scan found no channels. Check the antenna cable, or try the antenna near a window.' };
+  } catch { ant = { ...ant, kind: 'found', error: "The scan didn't finish. The tuner may be in use, so stop watching and try again." }; }
+  push();
+}
+/** Pages under this PC's private address for the antenna: the player, the video itself, and what went wrong. */
+function antServe(what, r) {
+  const send = (type, text) => { r.writeHead(200, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' }); r.end(text); return true; };
+  if (what === 'watch') return send('text/html', ANT_PAGE); if (what === 'why') return send('text/plain', antWhy);
+  const c = what.startsWith('a/') && ant.channels.find((x) => x.num === what.slice(2)); if (!c) return false;
+  Antenna.watch(c.url, r, { ffmpeg: FFMPEG, full: store.antFull, say: (t) => { antWhy = t; } }); return true;
+}
+const ANT_PAGE = fs.readFileSync(path.join(__dirname, 'antenna.html'), 'utf8');
+const antChannel = (id) => { const c = ant.channels.find((x) => 'ant-' + x.num === id); return c ? { id, name: `${c.num} ${c.name}`.trim(), url: `http://localhost:${port}/${media.key}/ant/watch?${c.num}` } : null; };
+
 let tv = null, tvSes = null, tvSlot = null; // tv: { id, name, url, view, win (when popped out), muted, loading, error }
 function openTvSession() {
   tvSes = session.fromPartition('persist:tv');
@@ -862,14 +900,17 @@ const actions = {
   podPlaying(on) { if (podOn === !!on) return; podOn = !!on; if (podOn && tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } configure(); },
   /* TV */
   tv(id) {
-    const c = TV.find(id, store.tvCity, store.tvMine); if (!c) return;
+    const c = antChannel(id) || TV.find(id, store.tvCity, store.tvMine); if (!c) return;
     if (c.outside) { shell.openExternal(c.url); return; }
     openTv({ id: c.id, name: c.name, url: c.url }); if (tv.win) tv.win.setTitle(`TV: ${c.name}`);
   },
+  antFind(typed) { if (!typed) return void antFind(); const h = Antenna.tidyHost(typed); if (!h) return { error: 'Type the address like 192.168.1.50.' }; antFind(h); },
+  antOpen() { if (store.antenna && ant.kind === 'idle') antFind(); },
+  antScan() { if (tv && tv.id.startsWith('ant-')) closeTv(); antScan(); },
   tvStop: closeTv,
   tvAgain() { if (tv) tune(); },
   tvMute() { if (!tv) return; tv.muted = !tv.muted; if (!tv.muted) podTell('pause'); tv.view.webContents.setAudioMuted(tv.muted); configure(); },
-  tvOutside() { if (!tv) return; const u = tv.url; closeTv(); shell.openExternal(u); },
+  tvOutside() { if (!tv || tv.id.startsWith('ant-')) return; const u = tv.url; closeTv(); shell.openExternal(u); },
   tvSlot(r) { tvSlot = r && ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(r[k]) && r[k] >= 0 && r[k] < 20000) ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; placeTv(); },
   tvAdd(name, link) {
     const url = TV.address(link); name = String(name || '').trim().slice(0, 40);
@@ -1094,6 +1135,7 @@ const actions = {
     if (key === 'keysOn') { bindKeys(); return; }
     if (key === 'viz') applyEq();
     if (key === 'autoUpdate' && value) updater.check();
+    if (key === 'antFull' && tv && tv.id.startsWith('ant-')) tune();
     if (key === 'popTop') pops().forEach((w) => w.setAlwaysOnTop(value));
     if (key === 'corner' && musicPaper && !musicPaper.pop) { try { settle(musicPaper, musicRect()); if (!WIN) musicPaper.win.setBounds(musicRect()); } catch { /* tick puts it back */ } }
     if (key === 'eq') { applyEq(); return; }
@@ -1171,7 +1213,7 @@ else {
   app.on('before-quit', (e) => {
     // Closing Backdrop yourself is a good moment to put a waiting update in. (Windows shutting down doesn't come through here.)
     if (!updating && store.autoUpdate && mayUpdate()) { e.preventDefault(); updating = true; updater.install(null).finally(() => app.quit()); return; }
-    quitting = true; closeMusic(); closePapers(); });
+    quitting = true; Antenna.stopAll(); closeMusic(); closePapers(); });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   app.whenReady().then(async () => {
     app.setAppUserModelId('app.backdrop.wallpaper');
@@ -1183,7 +1225,7 @@ else {
     // A download that finished earlier goes in now, before anything is on screen.
     if (store.autoUpdate && await updateNow(process.argv.includes('--hidden') ? 'hidden' : 'window')) return;
     if (store.seenVersion !== app.getVersion()) { store.seenVersion = app.getVersion(); save(); }
-    port = await media.serve({ page: fs.readFileSync(path.join(__dirname, 'wallpaper.html')), tv: fs.readFileSync(path.join(__dirname, 'tv.html')), find: (id) => (byId(id) || {}).file, thumbs: thumbs() });
+    port = await media.serve({ page: fs.readFileSync(path.join(__dirname, 'wallpaper.html')), tv: fs.readFileSync(path.join(__dirname, 'tv.html')), antenna: antServe, find: (id) => (byId(id) || {}).file, thumbs: thumbs() });
     await openSession();
     tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
     tray.setToolTip('Backdrop'); tray.on('click', toggleMini); if (!app.isPackaged) globalThis.testTray = tray; tray.on('double-click', () => actions.openMain());

@@ -53,6 +53,11 @@
   <div id="tvaway" class="panel" hidden><p id="tvawayname"></p><div class="row"><button id="tvin">Put it back in this tab</button><button id="tvstop">Turn TV off</button></div></div>
   <section class="panel"><h2>Local stations</h2><div class="row two"><label>Your city<select id="tvcity"></select></label></div><div id="tvlocal" class="tiles"></div>
     <p class="hint">City not here? Zeam below finds the stations near you, or add your station's live page to My channels.</p></section>
+  <section class="panel" id="antp"><h2>Antenna channels</h2><p id="antstate" role="status"></p><div id="antlist" class="tiles"></div>
+    <div class="row" id="antrow"><button id="antfind">Find my tuner</button><button id="antscan">Scan for channels</button></div>
+    <form id="antform" class="row"><input id="anthost" autocomplete="off" spellcheck="false" placeholder="Tuner's address, like 192.168.1.50" aria-label="Tuner's address"><button>Connect</button></form><p id="anterr" class="err" role="alert"></p>
+    <label class="check" id="antfullw"><input type="checkbox" id="antFull">Full 1080 picture (works your PC harder)</label>
+    <p class="hint" id="anthint">Every channel your antenna picks up, straight from the air. You need an antenna and an HDHomeRun tuner box plugged into your router. NextGen TV copies of channels are left out, because the regular ones play better here.</p></section>
   <section class="panel"><h2>News, live all day</h2><div id="tvnews" class="tiles"></div></section>
   <section class="panel"><h2>Shows, movies and more stations</h2><div id="tvsites" class="tiles wide"></div></section>
   <section class="panel"><h2>My channels</h2><div id="tvmine" class="tiles"></div>

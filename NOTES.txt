@@ -1,1 +1,1 @@
-A TV tab with live news, local stations by city, free shows and movies, and your own channels. TV and music can pop out into their own window that stays on top. A Podcasts tab to find, follow and play shows, and it remembers where you stopped.
+Real antenna channels in the TV tab. Plug an antenna and an HDHomeRun tuner box into your router, and Backdrop lists every channel it picks up. They pop out like the other channels.

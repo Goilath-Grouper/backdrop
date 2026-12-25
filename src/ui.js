@@ -200,9 +200,16 @@ function drawTv(s) {
   if (t) { $('tvname').textContent = t.name; $('tvawayname').textContent = `${t.name} is playing in its own window.`; $('tvmute').textContent = t.muted ? 'Unmute' : 'Mute'; $('tvstate').textContent = t.error || (t.loading ? `Opening ${t.name}...` : ''); }
   if (!$('tvcity').length) $('tvcity').append(new Option('Choose your city', ''), ...s.tv.cities.map(([k, n]) => new Option(n, k)));
   $('tvcity').value = s.tvCity;
+  const a = s.tv.antenna, busy = a.kind === 'looking' || a.kind === 'scanning', got = a.kind === 'found' || a.kind === 'scanning';
+  tiles($('antlist'), a.channels, now); $('antfind').disabled = $('antscan').disabled = busy; $('antscan').hidden = !got; $('antfind').textContent = got ? 'Refresh' : 'Find my tuner'; $('antform').hidden = a.kind !== 'none'; $('antFull').checked = s.antFull; $('antfullw').hidden = !a.channels.length;
+  $('antstate').textContent = { idle: '', looking: 'Looking for your tuner...', none: a.error, scanning: `Scanning for channels: ${a.percent}%, ${a.found} found. This takes a few minutes.`, found: a.error || (a.channels.length ? `${a.name}: ${a.channels.length} channels` : `${a.name} is connected. Scan for channels to fill the list.`) }[a.kind];
+  $('tvout').hidden = !!t && t.id.startsWith('ant-');
   tiles($('tvlocal'), s.tv.local, now); tiles($('tvnews'), s.tv.news, now); tiles($('tvsites'), s.tv.sites, now); tiles($('tvmine'), s.tvMine.map((c) => [c.id, c.name]), now, true);
   showTab();
 }
+$('antfind').onclick = () => { $('anterr').textContent = ''; call('antFind'); }; $('antscan').onclick = () => call('antScan'); $('antFull').onchange = () => call('set', 'antFull', $('antFull').checked);
+$('antform').onsubmit = async (e) => { e.preventDefault(); const r = await call('antFind', $('anthost').value || ' '); $('anterr').textContent = r.error || ''; };
+$('tab-tvp').addEventListener('click', () => call('antOpen'));
 $('tvcity').onchange = () => call('set', 'tvCity', $('tvcity').value);
 $('tvback').onclick = $('tvstop').onclick = () => call('tvStop'); $('tvmute').onclick = () => call('tvMute'); $('tvagain').onclick = () => call('tvAgain'); $('tvout').onclick = () => call('tvOutside');
 $('tvpop').onclick = () => call('popOut', 'tv'); $('tvin').onclick = () => call('popIn', 'tv');
