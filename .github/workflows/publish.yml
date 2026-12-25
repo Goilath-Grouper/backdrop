@@ -1,0 +1,61 @@
+name: Publish update
+
+# Runs only when someone clicks "Run workflow" on the Actions tab.
+on:
+  workflow_dispatch:
+    inputs:
+      test_only:
+        description: Test only (build it, but don't publish)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # to post the release
+
+concurrency: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check that this version is new
+        if: ${{ !inputs.test_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new=$(node -p "require('./package.json').version")
+          old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version" || echo 0.0.0)
+          echo "Posted now: $old. In the code: $new."
+          if ! node -e "process.exit(require('./src/updater').newer('$new','$old') ? 0 : 1)"; then
+            echo "::error::Version $new is already posted, so there is nothing to publish."
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 nsis
+          npm ci --no-audit --no-fund
+
+      - name: Test
+        run: npm test
+
+      - name: Build the installer
+        run: |
+          bash build.sh
+          ls -l Backdrop-Setup.exe latest.json
+
+      - name: Publish
+        if: ${{ !inputs.test_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          gh release create "v$v" Backdrop-Setup.exe latest.json --target "$GITHUB_SHA" --latest --title "Backdrop $v" --notes-file NOTES.txt
+          echo "Backdrop $v is posted. Installed copies will pick it up within about 4 hours." >> "$GITHUB_STEP_SUMMARY"
