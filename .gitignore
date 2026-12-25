@@ -1,0 +1,6 @@
+node_modules/
+dist/
+src/desktop.node
+Backdrop-Setup.exe
+latest.json
+*.zip

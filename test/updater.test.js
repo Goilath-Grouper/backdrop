@@ -1,0 +1,12 @@
+const t=require('node:test'),a=require('assert'),fs=require('fs'),os=require('os'),path=require('path'),c=require('crypto');const {Updater,newer,readNote,HOME}=require('../src/updater');
+const body=c.randomBytes(3e6),sha=c.createHash('sha512').update(body).digest('hex');
+function make(over={}){const o={note:{version:'2.2.0',size:body.length,sha512:sha,notes:'hi'},body,runs:[],hits:[],...over};o.dir=over.dir||path.join(fs.mkdtempSync(path.join(os.tmpdir(),'up-')),'u');
+ o.u=new Updater({version:over.version||'2.1.0',dir:o.dir,changed(){},busy:()=>!!over.busy,run:(f,x)=>o.runs.push(x),fetch:async u=>{o.hits.push(u);return o.down?new Response('',{status:404}):new Response(u.endsWith('.json')?JSON.stringify(o.note):o.body)}});return o}
+t('versions',()=>{a.ok(newer('2.10.0','2.9.9'));a.ok(!newer('2.1.0','2.1.0'));a.ok(!newer('2.0.9','2.1.0'));a.ok(!newer('x','2.1.0'));a.equal(readNote({version:'9.9.9',size:5}),null)});
+t('downloads, checks, installs',async()=>{const o=make();await o.u.check();a.equal(o.u.state.kind,'ready');a.ok(o.hits.every(h=>h.startsWith(HOME)));a.ok(await o.u.install('hidden'));a.deepEqual(o.runs,[['/S','/UPDATE','/HIDDEN']])});
+t('waits across restarts, gives up after two tries',async()=>{const o=make();await o.u.check();for(const k of['ready','ready','stuck']){const n=make({dir:o.dir});await n.u.restore();a.equal(n.u.state.kind,k);if(k==='ready')await n.u.install(null)}});
+t('forgets once installed',async()=>{const o=make();await o.u.check();const n=make({dir:o.dir,version:'2.2.0'});await n.u.restore();a.equal(n.u.pending,null);a.ok(!fs.existsSync(o.dir))});
+t('refuses a changed download',async()=>{const bad=Buffer.from(body);bad[9]^=1;const o=make({body:bad});await o.u.check();a.equal(o.u.state.kind,'failed');a.equal(await o.u.install(null),false);a.equal(o.runs.length,0)});
+t('refuses a file changed after download',async()=>{const o=make();await o.u.check();fs.appendFileSync(o.u.exe,'x');a.equal(await o.u.install(null),false);a.equal(o.runs.length,0)});
+t('never goes backwards',async()=>{const o=make({note:{version:'2.0.0',size:body.length,sha512:sha}});await o.u.check();a.equal(o.u.state.kind,'latest');a.equal(o.hits.length,1)});
+t('offline and in games',async()=>{const o=make({down:true});await o.u.check();a.equal(o.u.state.kind,'failed');const g=make({busy:true});await g.u.check();a.equal(g.hits.length,0);await g.u.check(true);a.equal(g.u.state.kind,'ready')});

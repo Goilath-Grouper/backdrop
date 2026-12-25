@@ -1,0 +1,109 @@
+'use strict';
+// A deck is one thing playing: the main wallpaper, one extra screen's wallpaper, or the music player.
+let lastSeq = 0; // every video ever started gets its own number, so late news about an old one can be ignored
+
+function shuffled(a, first) {
+  a = [...a];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  if (first && a.includes(first)) a = [first, ...a.filter((x) => x !== first)];
+  return a;
+}
+
+const ERRORS = {
+  2: "YouTube didn't recognise this video.",
+  5: "YouTube's player couldn't play this video.",
+  100: 'This video was removed or is private.',
+  101: "The video's owner doesn't allow it to play outside YouTube. Try another upload of it.",
+  153: 'YouTube refused to load its player. Turn the wallpaper off and on again.',
+  file: "This file can't be played. It may have been moved or deleted, or be in a format Backdrop can't read. MP4 and WebM work best.",
+};
+ERRORS[150] = ERRORS[101];
+
+class Deck {
+  /** ctx: { store(), save(), selected(), select(id), pool(), changed(deck), gaveUp(deck, text), playing(deck) } */
+  constructor(name, ctx) { this.name = name; this.ctx = ctx; this.reset(); }
+  reset() { this.queue = []; this.pos = 0; this.seq = 0; this.resolving = null; this.now = null; this.fails = 0; this.played = 0; this.status = { kind: 'idle' }; }
+  get store() { return this.ctx.store(); }
+  get video() { const id = this.ctx.selected(); if (id === 'radio') return this.ctx.radio(); return this.store.videos.find((v) => v.id === id) || null; }
+  others() { const v = this.video; return this.ctx.pool().filter((x) => x !== v); }
+  canAdvance() { const v = this.video; return !!v && (!!v.radio || (!!v.list && this.queue.length > 1) || this.others().length > 0); }
+
+  show(i) { this.pos = i; this.seq = ++lastSeq; this.played = 0; this.now = { id: this.queue[i], title: '' }; this.status = { kind: 'loading' }; }
+  fill(v, first) {
+    this.queue = this.store.shuffle ? shuffled(v.items, first) : [...v.items];
+    this.show(Math.max(0, this.queue.indexOf(first)));
+  }
+  /** Playlists are looked up fresh each time, so new videos show up. */
+  begin(v) {
+    this.ctx.select(v.id); this.ctx.save(); this.resolving = null; this.now = null;
+    if (v.radio && v.items) { this.queue = [v.pick()]; this.show(0); }
+    else if (v.list) { this.resolving = v.list; this.queue = []; this.seq = ++lastSeq; this.status = { kind: 'loading' }; }
+    else { this.queue = [v.id]; this.show(0); }
+  }
+  /** The player window is new: load the same video again in it. */
+  reload() { if (this.now) { this.seq = ++lastSeq; this.status = { kind: 'loading' }; } else if (!this.resolving && this.video) this.begin(this.video); }
+  advance() {
+    const v = this.video; if (!v || this.resolving) return;
+    if (v.radio) { v.next(); this.begin(v); return this.ctx.changed(this); }
+    const rest = this.others();
+    if (this.pos + 1 < this.queue.length) this.show(this.pos + 1);
+    else if (rest.length) {
+      const pool = this.ctx.pool(), i = pool.indexOf(v);
+      this.begin(this.store.shuffle ? rest[Math.floor(Math.random() * rest.length)] : pool[(i + 1) % pool.length]);
+    } else if (v.list) this.fill(v, null);
+    else this.show(0);
+    this.ctx.changed(this);
+  }
+  /** A video wouldn't play: skip it if there is something else, otherwise say why. */
+  failed(text) {
+    if (this.canAdvance() && ++this.fails < 10) { this.resolving = null; return this.advance(); }
+    this.reset(); this.status = { kind: 'error', text };
+    this.ctx.gaveUp(this, text);
+  }
+  reshuffle() {
+    const v = this.video; if (!v || !v.list || v.radio || !this.now || this.resolving) return;
+    this.queue = this.store.shuffle ? shuffled(v.items, this.now.id) : [...v.items];
+    this.pos = Math.max(0, this.queue.indexOf(this.now.id));
+  }
+  config(media) {
+    const v = this.video; if (!v) return null;
+    return {
+      seq: this.seq, id: this.now && this.now.id, resolve: this.resolving, src: v.file ? `${media}/f/${v.id}` : null, ar: v.ar || 0, vertical: !!v.vertical,
+      label: v.audio ? v.title : '', start: v.list ? 0 : v.start || 0, end: v.list ? 0 : v.end || 0,
+      loop: !this.canAdvance() || (this.name !== 'music' && !v.radio && this.store.every > 0),
+    };
+  }
+  /** News from the player window. */
+  hear(type, data = {}) {
+    if (data.seq !== undefined && data.seq !== this.seq) return;
+    if (data.list && data.list !== this.resolving) return;
+    const v = this.video; if (!v) return;
+    if (type === 'list' && v.radio) {
+      this.resolving = null; v.learn(data.ids.filter((x) => /^[\w-]{11}$/.test(x)));
+      this.begin(v); return this.ctx.changed(this);
+    }
+    if (type === 'list') {
+      this.resolving = null; v.items = data.ids.filter((x) => /^[\w-]{11}$/.test(x)); this.ctx.save();
+      this.fill(v, v.first); v.first = null; return this.ctx.changed(this);
+    }
+    if (type === 'nolist') {
+      if (v.radio) v.drop();
+      else       if (v.items && v.items.length) { this.resolving = null; this.fill(v, null); return this.ctx.changed(this); }
+      return this.failed("YouTube wouldn't open that playlist. It has to be public or unlisted, unless you're signed in to the account that owns it.");
+    }
+    if (type === 'ended') return this.advance();
+    if (type === 'offline') { this.status = { kind: 'error', text: "Can't reach YouTube. Retrying until you're back online." }; return this.ctx.changed(this, true); }
+    if (type === 'error') return this.failed(ERRORS[data.code] || `YouTube reported error ${data.code}.`);
+    if (type === 'playing' && this.now) {
+      this.status = { kind: 'playing' }; this.fails = 0; this.now.title = data.title || v.title || '';
+      if (!v.list) {
+        const was = v.title + '|' + v.duration;
+        if (data.title && !v.title) v.title = data.title;
+        if (data.duration) v.duration = data.duration;
+        if (was !== v.title + '|' + v.duration) this.ctx.save();
+      }
+      this.ctx.playing(this);
+    }
+  }
+}
+module.exports = { Deck, shuffled };

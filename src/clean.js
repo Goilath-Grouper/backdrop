@@ -1,0 +1,64 @@
+'use strict';
+// Checks saved data piece by piece, so a damaged settings file or a backup from elsewhere can't break the app.
+const path = require('path');
+const { parseTime } = require('./links');
+const { GENRES } = require('./radio');
+const EQ = require('./eq'), media = require('./media'), Theme = require('./theme');
+const bool = (x) => typeof x === 'boolean', num = (a, b) => (x) => Number.isFinite(x) && x >= a && x <= b, one = (...o) => (x) => o.includes(x);
+const text = (n) => (x) => typeof x === 'string' && x.length <= n, clock = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+const CORNERS = one('br', 'bl', 'tr', 'tl');
+
+/** The rule for each single setting. The app's window is held to the same rules. */
+const RULES = {
+  volume: num(0, 100), sound: bool, eq: EQ.valid, cycle: bool, aboveBar: bool, shuffle: bool, viz: bool, musicInGames: bool, keysOn: bool, autoUpdate: bool, startup: bool,
+  corner: CORNERS, every: one(0, 5, 15, 30, 60), fit: one('fill', 'fit'), display: text(40), pauseWhen: one('fullscreen', 'maximized', 'never'),
+  radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
+};
+const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x);
+const isLook = (l) => !!l && num(30, 130)(l.bright) && num(0, 24)(l.blur) && num(0, 200)(l.color);
+const isPlace = (p) => !!p && text(80)(p.name) && num(-90, 90)(p.lat) && num(-180, 180)(p.lon);
+const isRule = (r) => !!r && typeof r.exe === 'string' && /^[^\\/:*?"<>|]{1,80}\.exe$/i.test(r.exe) && PICK(r.pick);
+const isKey = (k) => k === '' || (typeof k === 'string' && k.length <= 40 && /^[\w+,./;=-]+$/.test(k));
+
+function cleanVideo(v) {
+  if (!v || typeof v !== 'object') return null;
+  const o = { id: v.id, title: text(300)(v.title) ? v.title : '', start: num(0, 1e6)(v.start) ? v.start : 0, end: num(0, 1e6)(v.end) ? v.end : 0, music: v.music === true, vertical: v.vertical === true };
+  if (typeof v.file === 'string') {
+    const ext = path.extname(v.file).slice(1).toLowerCase(), audio = media.AUDIO.includes(ext);
+    if (v.file.length > 1000 || !(audio || media.EXTENSIONS.includes(ext))) return null;
+    o.file = v.file; o.id = media.idFor(v.file); if (audio) { o.audio = true; o.music = true; }
+    if (num(0.1, 10)(v.ar)) o.ar = v.ar; if (Number.isFinite(v.thumb)) o.thumb = v.thumb;
+  } else if (/^(PL|OL|FL|UU|RDCLAK)[\w-]{1,80}$/.test(v.list) && v.id === v.list) {
+    o.list = v.list; o.first = null; o.cover = /^[\w-]{11}$/.test(v.cover) ? v.cover : null;
+    if (Array.isArray(v.items)) o.items = v.items.filter((x) => /^[\w-]{11}$/.test(x)).slice(0, 5000);
+  } else if (/^[\w-]{11}$/.test(v.id)) o.list = null;
+  else return null;
+  if (num(0, 1e7)(v.duration)) o.duration = v.duration;
+  if (isLook(v.look)) o.look = { bright: v.look.bright, blur: v.look.blur, color: v.look.color };
+  o.groups = Array.isArray(v.groups) ? v.groups.filter((g) => /^g\w{1,20}$/.test(g)) : [];
+  return o;
+}
+function clean(raw, defaults) {
+  const s = structuredClone(defaults); if (!raw || typeof raw !== 'object') return s;
+  for (const [k, ok] of Object.entries(RULES)) if (raw[k] !== undefined && ok(raw[k])) s[k] = raw[k];
+  const seen = new Set();
+  s.videos = (Array.isArray(raw.videos) ? raw.videos : []).map(cleanVideo).filter((v) => v && !seen.has(v.id) && seen.add(v.id));
+  s.groups = (Array.isArray(raw.groups) ? raw.groups : []).filter((g) => g && /^g\w{1,20}$/.test(g.id) && text(24)(g.name)).map((g) => ({ id: g.id, name: g.name }));
+  s.group = s.groups.some((g) => g.id === raw.group) ? raw.group : null;
+  const known = (id) => id === 'radio' || seen.has(id); // 'radio' = random songs
+  s.current = known(raw.current) ? raw.current : null; s.on = raw.on === true && !!s.current;
+  s.music = known(raw.music) ? raw.music : null; s.musicOn = raw.musicOn === true && !!s.music;
+  for (const [k, id] of Object.entries(raw.screens || {})) if (/^\d{1,20}$/.test(k) && seen.has(id)) s.screens[k] = id;
+  const c = raw.sched || {}; for (const k of ['day', 'night']) if (clock(c[k])) s.sched[k] = c[k];
+  for (const k of ['dayPick', 'nightPick']) if (typeof c[k] === 'string' && PICK(c[k])) s.sched[k] = c[k];
+  s.sched.on = c.on === true; s.sched.applied = one('day', 'night')(c.applied) ? c.applied : '';
+  for (const k of Object.keys(s.keys)) if (raw.keys && isKey(raw.keys[k])) s.keys[k] = raw.keys[k];
+  const w = raw.clock || {}; for (const k of ['on', 'h24', 'date', 'weather']) if (bool(w[k])) s.clock[k] = w[k];
+  if (CORNERS(w.corner)) s.clock.corner = w.corner; if (one('f', 'c')(w.unit)) s.clock.unit = w.unit;
+  if (isPlace(w.place)) s.clock.place = { name: w.place.name, lat: w.place.lat, lon: w.place.lon };
+  s.rules = (Array.isArray(raw.rules) ? raw.rules : []).filter(isRule).slice(0, 40).map((r) => ({ exe: r.exe, pick: r.pick }));
+  const b = raw.before; if (b && known(b.current)) s.before = { current: b.current, group: s.groups.some((g) => g.id === b.group) ? b.group : null, cycle: b.cycle === true };
+  if (text(20)(raw.seenVersion)) s.seenVersion = raw.seenVersion;
+  return s;
+}
+module.exports = { clean, RULES, PICK, isLook, isPlace, isRule, isKey, CORNERS, clock, parseTime };

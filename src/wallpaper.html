@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Backdrop wallpaper</title>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000}
+#area{position:absolute;inset:0;overflow:hidden}
+#box,#film{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+#film{object-fit:fill}
+#box iframe{width:100%;height:100%;border:0;display:block}
+#viz{position:absolute;left:0;bottom:0;width:100%;height:18%;pointer-events:none}
+:root{--go:#f4c550}
+.mini::after{content:"";position:fixed;inset:0;border:2px solid var(--go);pointer-events:none}
+#veil{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .45s ease;pointer-events:none}#veil.on{opacity:1}
+#label{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:22px;text-align:center;font:600 19px/1.35 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:var(--go);background:#0d0b08;overflow-wrap:anywhere}
+#clock{position:absolute;display:none;margin:28px 34px;color:var(--go);font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;text-shadow:0 1px 3px #000c,0 2px 18px #000a}
+#clock .t{font-size:clamp(46px,5.4vw,104px);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}#clock .t small{font-size:.38em;font-weight:400;margin-left:.25em;letter-spacing:0}
+#clock .d{margin-top:.35em;white-space:pre-line;line-height:1.35;font-size:clamp(16px,1.35vw,26px)}
+</style></head><body><div id="area"><div id="box"><div id="p"></div></div><video id="film" playsinline></video><canvas id="viz"></canvas><div id="label"></div><div id="veil"></div><div id="clock"><div class="t"></div><div class="d"></div></div></div>
+<script>
+const $ = (id) => document.getElementById(id), film = $('film');
+let cfg = null, yt = null, ytReady = false, apiAsked = false, loadedSeq = null, asked = null, askedAt = 0, ended = null;
+
+function layout() {
+  // inset = the share of each edge taken by the taskbar
+  const n = (cfg && cfg.inset) || { l: 0, t: 0, r: 0, b: 0 };
+  $('area').style.inset = [n.t, n.r, n.b, n.l].map((x) => x * 100 + '%').join(' ');
+  const W = innerWidth * (1 - n.l - n.r), H = innerHeight * (1 - n.t - n.b), a = (cfg && cfg.ar) || (cfg && cfg.vertical ? 9 / 16 : 16 / 9);
+  const wide = W / H > a, fill = !cfg || cfg.fit !== 'fit';
+  const byWidth = fill ? wide : !wide;
+  let w = Math.ceil(byWidth ? W : H * a), h = Math.ceil(byWidth ? W / a : H), t = 'translate(-50%,-50%)';
+  // Above the taskbar the space is slightly wider than a video. A small stretch fills it without cutting anything off.
+  const r = (W / H) / a;
+  if (fill && n.l + n.t + n.r + n.b > 0 && r > 0.9 && r < 1.12) { w = Math.ceil(H * a); h = Math.ceil(H); t += ` scale(${(W + 1) / w},1)`; }
+  if (cfg && cfg.light && !cfg.src) { w = Math.ceil(w / 2); h = Math.ceil(h / 2); t += ' scale(2)'; } // a smaller player makes YouTube send a lighter picture
+  for (const el of [$('box'), film]) { el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.transform = t; }
+}
+addEventListener('resize', layout);
+
+// Your own video files, with the same controls as YouTube's player
+const local = {
+  loadVideoById(o) { film.src = cfg.src; film.currentTime = o.startSeconds || 0; },
+  mute() { film.muted = true; }, unMute() { film.muted = false; }, setVolume(v) { film.volume = v / 100; },
+  pauseVideo() { film.pause(); }, playVideo() { film.play().catch(() => {}); }, seekTo(t) { film.currentTime = t; },
+  getPlayerState: () => (film.ended ? 0 : film.paused ? 2 : 1), getDuration: () => film.duration || 0, getCurrentTime: () => film.currentTime, getVideoData: () => ({}),
+};
+film.onplaying = () => playing(local);
+film.onended = () => finish();
+film.onerror = () => { if (cfg && cfg.src && film.hasAttribute('src')) host.report('error', { seq: cfg.seq, code: 'file' }); };
+const active = () => (!cfg ? null : cfg.src ? local : ytReady ? yt : null);
+
+function apply() {
+  layout();
+  if (!cfg) return;
+  document.body.className = cfg.mini ? 'mini' : '';
+  document.documentElement.style.setProperty('--go', cfg.accent || '#f4c550');
+  const k = cfg.look, f = k ? `brightness(${k.bright}%) saturate(${k.color}%)` + (k.blur ? ` blur(${k.blur}px)` : '') : '';
+  $('box').style.filter = film.style.filter = f;
+  $('label').style.display = cfg.label ? 'flex' : 'none'; $('label').textContent = cfg.label || '';
+  drawClock();
+  film.style.visibility = cfg.src ? '' : 'hidden'; $('box').style.visibility = cfg.src ? 'hidden' : '';
+  if (cfg.src) { asked = null; if (ytReady) yt.pauseVideo(); }
+  else {
+    if (film.hasAttribute('src')) { film.pause(); film.removeAttribute('src'); film.load(); }
+    loadApi();
+  }
+  const player = active(); if (!player) return;
+  if (cfg.resolve) { // ask YouTube which videos are in the playlist; the app then plays them one by one
+    if (asked !== cfg.resolve) { asked = cfg.resolve; askedAt = Date.now(); player.mute(); player.cuePlaylist({ listType: 'playlist', list: asked }); }
+    return;
+  }
+  asked = null;
+  if (cfg.volume > 0) { player.unMute(); player.setVolume(cfg.volume); } else player.mute();
+  if (loadedSeq !== cfg.seq) {
+    loadedSeq = cfg.seq; ended = null;
+    player.loadVideoById({ videoId: cfg.id, startSeconds: cfg.start || 0 });
+  }
+  if (cfg.paused) player.pauseVideo(); else player.playVideo();
+}
+
+setInterval(() => {
+  if (!ytReady || !asked) return;
+  const ids = yt.getPlaylist && yt.getPlaylist();
+  const same = !yt.getPlaylistId || !yt.getPlaylistId() || yt.getPlaylistId() === asked;
+  if (ids && ids.length && same) { host.report('list', { list: asked, ids: [...ids] }); asked = null; }
+  else if (Date.now() - askedAt > 15000) { host.report('nolist', { list: asked }); asked = null; }
+}, 300);
+
+function finish() {
+  const player = active(); if (!player) return;
+  if (cfg.loop) { player.seekTo(cfg.start || 0, true); player.playVideo(); }
+  else if (ended !== cfg.seq) { ended = cfg.seq; host.report('ended', { seq: cfg.seq }); }
+}
+function playing(player) {
+  if (player !== active()) return;
+  if (loadedSeq === cfg.seq) setTimeout(() => { if (!waiting) $('veil').className = ''; }, cfg.src ? 60 : 350);
+  if (cfg.paused) player.pauseVideo();
+  host.report('playing', { seq: cfg.seq, id: cfg.id, duration: player.getDuration(), title: (player.getVideoData() || {}).title });
+}
+
+// Loop or move on just before the end so YouTube's end screen never shows.
+setInterval(() => {
+  const player = active();
+  if (!player || cfg.resolve || cfg.paused || player.getPlayerState() !== 1) return;
+  const d = player.getDuration(), t = player.getCurrentTime();
+  if (!d || !isFinite(d) || (player.getVideoData() || {}).isLive) return;
+  const s = cfg.start < d ? cfg.start : 0;
+  const e = cfg.end > s + 1 ? Math.min(cfg.end, d) : d;
+  if (cfg.src && e === d && !cfg.end) return; // a file simply plays to its real end
+  if (t >= e - 0.35) finish(); else if (t < s - 2) player.seekTo(s, true);
+}, 150);
+
+window.onYouTubeIframeAPIReady = () => {
+  yt = new YT.Player('p', {
+    width: '100%', height: '100%',
+    playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, origin: location.origin },
+    events: {
+      onReady() { ytReady = true; apply(); },
+      onStateChange(e) {
+        if (!cfg || cfg.src || cfg.resolve) return;
+        if (e.data === 0) finish();
+        if (e.data === 1) playing(yt);
+      },
+      onError(e) { if (cfg && !cfg.src && !cfg.resolve) host.report('error', { seq: cfg.seq, code: e.data }); },
+    },
+  });
+};
+function loadApi() {
+  if (apiAsked) return; apiAsked = true;
+  const s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = () => { s.remove(); host.report('offline'); setTimeout(() => { apiAsked = false; if (cfg && !cfg.src) loadApi(); }, 8000); };
+  document.head.append(s);
+}
+
+// Gold bars that move with the sound
+const bars = $('viz'), pen = bars.getContext('2d');
+let want = null, have = new Array(48).fill(0), drawing = false;
+function draw() {
+  const w = bars.clientWidth, h = bars.clientHeight;
+  if (bars.width !== w || bars.height !== h) { bars.width = w; bars.height = h; }
+  pen.clearRect(0, 0, w, h);
+  let alive = false;
+  const step = w / have.length, gold = pen.createLinearGradient(0, h, 0, 0);
+  const c = (cfg && cfg.accent) || '#f4c550'; gold.addColorStop(0, c); gold.addColorStop(1, `color-mix(in srgb, ${c}, white 45%)`); pen.fillStyle = gold;
+  for (let i = 0; i < have.length; i++) {
+    const to = want ? want[i] / 255 : 0;
+    have[i] += (to - have[i]) * (to > have[i] ? 0.45 : 0.14);
+    if (have[i] > 0.004) { alive = true; pen.fillRect(i * step + step * 0.18, h - have[i] * h, step * 0.64, have[i] * h); }
+  }
+  if (alive || want) requestAnimationFrame(draw); else { pen.clearRect(0, 0, w, h); drawing = false; }
+}
+host.onLevels((l) => { want = l; if (l && !drawing) { drawing = true; requestAnimationFrame(draw); } });
+function drawClock() {
+  const c = cfg && cfg.clock, el = $('clock'); el.style.display = c ? 'block' : 'none'; if (!c) return;
+  const now = new Date(), [v, h] = c.corner, st = el.style;
+  st.top = v === 't' ? 0 : ''; st.bottom = v === 'b' ? 0 : ''; st.left = h === 'l' ? 0 : ''; st.right = h === 'r' ? 0 : ''; st.textAlign = h === 'l' ? 'left' : 'right';
+  st.paddingTop = c.lift && v === 't' ? '212px' : ''; st.paddingBottom = c.lift && v === 'b' ? '212px' : ''; // room for the music player
+  const mm = String(now.getMinutes()).padStart(2, '0'), H = now.getHours();
+  const big = el.firstChild; big.textContent = (c.h24 ? String(H).padStart(2, '0') : H % 12 || 12) + ':' + mm;
+  if (!c.h24) { const s = document.createElement('small'); s.textContent = H < 12 ? 'AM' : 'PM'; big.append(s); }
+  const parts = []; if (c.date) parts.push(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })); if (c.weather) parts.push(`${c.weather.t}\u00b0 ${c.weather.sky}`.trim());
+  el.lastChild.textContent = parts.join('\n');
+}
+setInterval(drawClock, 1000);
+
+// A new video fades out the old one first. Until that's done the old settings stay in charge.
+let waiting = null, veilTimer = null;
+host.onConfig((c) => {
+  if (waiting) { waiting = c; return; }
+  if (c.fade && cfg && loadedSeq !== null && c.seq !== cfg.seq) {
+    waiting = c; $('veil').className = 'on'; clearTimeout(veilTimer);
+    setTimeout(() => { cfg = waiting; waiting = null; apply(); }, 480);
+    veilTimer = setTimeout(() => { $('veil').className = ''; }, 15000); // never stay dark
+    return;
+  }
+  cfg = c; apply();
+});
+host.report('hello');
+layout();
+</script></body></html>
