@@ -13,10 +13,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000}
 #veil{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .45s ease;pointer-events:none}#veil.on{opacity:1}
 #label{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:22px;text-align:center;font:600 19px/1.35 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:var(--go);background:#0d0b08;overflow-wrap:anywhere}
 #song{position:absolute;max-width:46%;margin:30px 36px;padding:10px 0;color:var(--go);font:600 clamp(18px,1.7vw,32px)/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;text-shadow:0 1px 3px #000d,0 2px 18px #000b;opacity:0;transition:opacity .9s ease;pointer-events:none;overflow-wrap:anywhere}#song.on{opacity:1}
+#words{position:absolute;display:flex;flex-direction:column;box-sizing:border-box;inset:0;padding:clamp(24px,3.2vh,56px) clamp(28px,2.6vw,64px);pointer-events:none;font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+#sheet{position:relative;max-width:min(72%,1500px);padding:.55em .95em .6em;font-size:var(--fs);line-height:1.32;border-radius:.45em;opacity:0;transition:opacity .5s ease;overflow-wrap:anywhere;text-wrap:balance}#sheet.on{opacity:1}
+#sheet p{margin:0;color:#fff;font-size:.66em;font-weight:500;opacity:.78}#sheet p.now{margin:.12em 0;color:var(--go);font-size:1em;font-weight:700;opacity:1}#sheet p:empty{display:none}
+#sheet.bare p{text-shadow:0 0 2px #000,0 1px 4px #000e,0 2px 18px #000c}
 #clock{position:absolute;display:none;margin:28px 34px;color:var(--go);font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;text-shadow:0 1px 3px #000c,0 2px 18px #000a}
 #clock .t{font-size:clamp(46px,5.4vw,104px);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}#clock .t small{font-size:.38em;font-weight:400;margin-left:.25em;letter-spacing:0}
 #clock .d{margin-top:.35em;white-space:pre-line;line-height:1.35;font-size:clamp(16px,1.35vw,26px)}
-</style></head><body><div id="area"><div id="box"><div id="p"></div></div><video id="film" playsinline></video><canvas id="viz"></canvas><div id="label"></div><div id="veil"></div><div id="song"></div><div id="clock"><div class="t"></div><div class="d"></div></div></div>
+</style></head><body><div id="area"><div id="box"><div id="p"></div></div><video id="film" playsinline></video><canvas id="viz"></canvas><div id="label"></div><div id="veil"></div><div id="song"></div><div id="words"><div id="sheet"><p></p><p class="now"></p><p></p></div></div><div id="clock"><div class="t"></div><div class="d"></div></div></div>
 <script>
 const $ = (id) => document.getElementById(id), film = $('film');
 let cfg = null, yt = null, ytReady = false, apiAsked = false, loadedSeq = null, asked = null, askedAt = 0, ended = null;
@@ -57,7 +61,7 @@ function apply() {
   const k = cfg.look, f = k ? `brightness(${k.bright}%) saturate(${k.color}%)` + (k.blur ? ` blur(${k.blur}px)` : '') : '';
   $('box').style.filter = film.style.filter = f;
   $('label').style.display = cfg.label ? 'flex' : 'none'; $('label').textContent = cfg.label || '';
-  drawClock();
+  drawClock(); styleWords();
   film.style.visibility = cfg.src ? '' : 'hidden'; $('box').style.visibility = cfg.src ? 'hidden' : '';
   if (cfg.src) { asked = null; if (ytReady) yt.pauseVideo(); }
   else {
@@ -95,7 +99,7 @@ function playing(player) {
   if (player !== active()) return;
   if (loadedSeq === cfg.seq) setTimeout(() => { if (!waiting) $('veil').className = ''; }, cfg.src ? 60 : 350);
   if (cfg.paused) player.pauseVideo();
-  host.report('playing', { seq: cfg.seq, id: cfg.id, duration: player.getDuration(), title: (player.getVideoData() || {}).title });
+  host.report('playing', { seq: cfg.seq, id: cfg.id, duration: player.getDuration(), title: (player.getVideoData() || {}).title, author: (player.getVideoData() || {}).author });
 }
 
 // Loop or move on just before the end so YouTube's end screen never shows.
@@ -189,6 +193,43 @@ function drawClock() {
   el.lastChild.textContent = parts.join('\n');
 }
 setInterval(drawClock, 1000);
+/* Lyrics. The page that plays the song reports its time; every screen shows the line that belongs to it. */
+setInterval(() => {
+  const p = active(); if (!p || !cfg.beat || cfg.resolve || loadedSeq !== cfg.seq) return;
+  host.report('time', { seq: cfg.seq, t: p.getCurrentTime() || 0, going: p.getPlayerState() === 1 });
+}, 250);
+let song = null, beat = null, shown = '', sampleUntil = 0;
+host.onLyrics((l) => { song = l; if (!l) beat = null; drawWords(); });
+host.onBeat((b) => { beat = { ...b, at: performance.now() }; });
+host.onSample(() => { sampleUntil = performance.now() + 4000; drawWords(); });
+const SAMPLE = ['The line before', 'Your lyrics show here', 'The line after'];
+/** The line to show now and its neighbors, or null in a break. */
+function lineNow() {
+  if (!song || !beat) return null;
+  const t = beat.t + (beat.going ? Math.min(1.5, (performance.now() - beat.at) / 1000) : 0) - song.shift + 0.15, l = song.lines;
+  let i = -1; for (let k = 0; k < l.length && l[k].t <= t; k++) i = k;
+  if (i < 0 || !l[i].text || (i === l.length - 1 && t > l[i].t + 9)) return null;
+  const near = (d) => (l[i + d] ? l[i + d].text : '');
+  return [near(-1), l[i].text, near(1)];
+}
+function drawWords() {
+  const c = cfg && cfg.lyrics, now = c ? lineNow() || (performance.now() < sampleUntil ? SAMPLE : null) : null, el = $('sheet');
+  el.className = (now ? 'on' : '') + (c && c.clear > 60 ? ' bare' : ''); if (!now) return; // keep the last words while they fade
+  const k = now.join('\n') + c.lines; if (k === shown) return; shown = k;
+  [...el.children].forEach((p, i) => { p.textContent = i === 1 || c.lines === 'few' ? now[i] : ''; });
+}
+setInterval(drawWords, 100);
+function styleWords() {
+  const c = cfg && cfg.lyrics; if (!c) return drawWords();
+  const [v, h] = c.place, box = $('words').style, el = $('sheet').style;
+  box.top = v === 't' && c.over ? '18%' : 0; box.bottom = v === 'b' && c.over ? '18%' : 0;
+  box.justifyContent = { t: 'flex-start', m: 'center', b: 'flex-end' }[v]; box.alignItems = { l: 'flex-start', c: 'center', r: 'flex-end' }[h];
+  box.paddingTop = v === 't' && c.lift ? `calc(${c.lift}px + 24px)` : ''; box.paddingBottom = v === 'b' && c.lift ? `calc(${c.lift}px + 24px)` : '';
+  el.textAlign = { l: 'left', c: 'center', r: 'right' }[h];
+  el.setProperty('--fs', { s: 'clamp(18px,1.7vw,34px)', m: 'clamp(24px,2.5vw,52px)', l: 'clamp(32px,3.7vw,78px)' }[c.size]);
+  el.background = c.clear >= 100 ? 'none' : `color-mix(in srgb, ${c.tint === 'theme' ? c.base : '#0b0a09'} ${100 - c.clear}%, transparent)`;
+  drawWords();
+}
 let songTimer = null;
 host.onSong((s) => { // the title fades in for a few seconds
   const el = $('song'), [v, h] = s.corner, st = el.style;

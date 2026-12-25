@@ -1,0 +1,16 @@
+const t=require('node:test'),a=require('assert');const L=require('../src/lyrics'),{clean}=require('../src/clean');
+const r=(trackName,artistName,duration,x={})=>({trackName,artistName,duration,syncedLyrics:'[00:01.00]one\n[00:02.50]two',plainLyrics:'one',instrumental:false,...x});
+const pick=(title,ch,list,d)=>L.choose(list,L.guess(title,ch),title,d);
+t('reads artist and song out of video titles',()=>{const g=(x,c)=>{const {artist,track}=L.guess(x,c);return artist+'|'+track};
+ a.equal(g('Coldplay - Yellow (Official Video)','Coldplay'),'Coldplay|Yellow');a.equal(g('Yellow','Coldplay - Topic'),'Coldplay|Yellow');a.equal(g('Some Band – Big Song (feat. Guest) [4K Remastered]','x'),'Some Band|Big Song');
+ a.equal(g('Band - Song ft. Other | Live Lounge','x'),'Band|Song');a.equal(g('Band - Song Official Music Video HD','x'),'Band|Song');a.equal(g('Band - Song (Part 2)','x'),'Band|Song (Part 2)');a.equal(g('',''),'|');a.deepEqual(L.queries(L.guess('','')),[])});
+t('only takes the right song',()=>{a.equal(pick('Coldplay - Yellow (Official Video)','Coldplay',[r('Yellow','Coldplay',267)],269).kind,'found');
+ a.equal(pick('Queen - Somebody To Love','Queen',[r('Love','Queen',200)],296).kind,'none');a.equal(pick('Queen - Somebody To Love','Queen',[r('Somebody To Love','Other Singer',296)],296).kind,'none');
+ a.equal(pick('Yellow','ColdplayVEVO',[r('Yellow','Coldplay',267)],267).kind,'found');a.equal(pick('Yellow (Official Video) - Coldplay','Uploader',[r('Yellow','Coldplay',267)],267).kind,'found');
+ a.equal(pick('Beyoncé - Halo','x',[r('Halo','Beyonce',261)],261).kind,'found');a.equal(pick('Rain sounds 10 hours','Relax',[r('Rain','Somebody',200)],36000).kind,'none');a.equal(pick('Black Sabbath - Paranoid','x',[r('Black Sabbath','Black Sabbath',380)],170).kind,'none');
+ a.equal(pick('米津玄師 - Lemon','x',[r('Lemon','米津玄師',255)],255).kind,'found');a.equal(pick('Guns N\' Roses - Patience','x',[r('Patience','Guns N’ Roses',355)],355).kind,'found')});
+t('closest length wins, and says so when none is close',()=>{const l=[r('S','B',300,{syncedLyrics:'[00:09.00]far'}),r('S','B',201,{syncedLyrics:'[00:09.00]near'})];const x=pick('B - S','',l,200);a.equal(x.lines[0].text,'near');a.ok(!x.loose);a.ok(pick('B - S','',l,250).loose)});
+t('songs without timing or words',()=>{a.equal(pick('B - S','',[r('S','B',200,{syncedLyrics:null})],200).kind,'untimed');a.equal(pick('B - S','',[r('S','B',200,{syncedLyrics:null,instrumental:true})],200).kind,'instrumental');for(const x of[null,{},'x',[null,5,{}]])a.equal(pick('B - S','',x,1).kind,'none')});
+t('timed lines',()=>{a.deepEqual(L.parse('[ar:X]\n[00:10.50]b\n[00:01.00][01:00.00]a\r\n[00:20]\nno time'),[{t:1,text:'a'},{t:10.5,text:'b'},{t:20,text:''},{t:60,text:'a'}]);a.deepEqual(L.parse('[offset:500]\n[00:01.00]a'),[{t:.5,text:'a'}]);a.deepEqual(L.parse(null),[])});
+t('lyrics settings are checked',()=>{const D={videos:[],groups:[],screens:{},sched:{},keys:{},clock:{},quiet:{},holiday:{picks:{}},rules:[],lyrics:{...L.DEFAULT},shifts:{}};
+ a.deepEqual(clean({lyrics:{on:true,place:'zz'}},D).lyrics,L.DEFAULT);const ok={on:true,place:'tr',lines:'one',size:'l',clear:100,tint:'theme'};a.deepEqual(clean({lyrics:{...ok,x:1}},D).lyrics,ok);a.deepEqual(clean({shifts:{abc:2.5,b:99,'../x':1,c:'1'}},D).shifts,{abc:2.5})});

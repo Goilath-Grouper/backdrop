@@ -176,6 +176,16 @@ function drawLook(s) {
   }
   for (const b of $('themes').children) b.setAttribute('aria-pressed', b.dataset.name === s.theme.name);
   $('custom').hidden = s.theme.name !== 'custom'; setVal($('cbase'), s.theme.base); setVal($('caccent'), s.theme.accent);
+  {
+  const l = s.lyrics, n = s.lyricsNow, held = (k) => $(k).matches(':active');
+  $('lyron').checked = l.on; for (const b of $('lyrplace').children) b.setAttribute('aria-pressed', b.dataset.k === l.place);
+  $('lyrtint').value = l.tint; $('lyrsize').value = l.size; $('lyrlines').value = l.lines; if (!held('lyrclear')) $('lyrclear').value = l.clear;
+  $('lyrclearo').textContent = +$('lyrclear').value >= 100 ? 'No background' : +$('lyrclear').value ? $('lyrclear').value + '%' : 'Solid';
+  $('lyropts').hidden = !l.on; $('lyrtint').disabled = l.clear >= 100; $('lyrtime').hidden = !l.on || !n || n.kind !== 'found';
+  if (n && !held('lyrshift')) $('lyrshift').value = n.shift; { const x = +$('lyrshift').value; $('lyrshifto').textContent = x ? `${Math.abs(x)} s ${x > 0 ? 'later' : 'earlier'}` : 'Normal'; }
+  $('lyrstate').textContent = !l.on ? '' : !n ? 'Lyrics will show when a song plays.' : { looking: `Looking for lyrics to ${n.title}...`, found: `Showing ${n.name}.` + (n.loose ? " This version has a different length, so the timing may be off." : ''),
+    untimed: `${n.title} only has lyrics without timing, so they can't follow the song.`, instrumental: `${n.title} is listed as having no words.`, none: `No lyrics found for ${n.title}.`, offline: "Can't reach LRCLIB right now. Trying again in a minute." }[n.kind];
+  }
   const c = s.clock; $('clockon').checked = c.on; $('clockcorner').value = c.corner; $('clockdate').checked = c.date; $('clock24').checked = c.h24; $('clockweather').checked = c.weather; $('unit').value = c.unit;
   $('placebox').hidden = !c.weather; $('placenow').textContent = c.place ? c.place.name + (s.weather ? `: ${s.weather.t}\u00b0 ${s.weather.sky}` : c.on ? ': getting the weather...' : '') : 'No city chosen yet.';
   const v = s.videos.find((x) => x.id === s.current), l = (v && v.look) || { bright: 100, blur: 0, color: 100 };
@@ -333,6 +343,12 @@ for (const k of ['lb', 'lf', 'lc']) $(k).oninput = look;
 $('lookreset').onclick = () => call('look', state.current, null);
 for (const [k, c] of [['cbase', 'base'], ['caccent', 'accent']]) $(k).oninput = () => call('set', 'theme', { ...state.theme, name: 'custom', [c]: $(k).value });
 for (const [k, c] of [['clockon', 'on'], ['clockdate', 'date'], ['clock24', 'h24'], ['clockweather', 'weather']]) $(k).onchange = () => call('clock', { [c]: $(k).checked });
+for (const [k, t] of [['tl', 'Top left'], ['tc', 'Top center'], ['tr', 'Top right'], ['ml', 'Middle left'], ['mc', 'Center'], ['mr', 'Middle right'], ['bl', 'Bottom left'], ['bc', 'Bottom center'], ['br', 'Bottom right']]) {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.k = k; b.title = t; b.setAttribute('aria-label', t); b.append(document.createElement('i')); b.onclick = () => call('lyrics', { place: k }); $('lyrplace').append(b);
+}
+$('lyron').onchange = () => call('lyrics', { on: $('lyron').checked }); $('lyrclear').oninput = () => call('lyrics', { clear: +$('lyrclear').value });
+for (const [k, c] of [['lyrtint', 'tint'], ['lyrsize', 'size'], ['lyrlines', 'lines']]) $(k).onchange = () => call('lyrics', { [c]: $(k).value });
+$('lyrshift').oninput = () => state.lyricsNow && call('lyricsShift', state.lyricsNow.id, +$('lyrshift').value); $('lyrreset').onclick = () => { $('lyrshift').value = 0; $('lyrshift').oninput(); };
 $('clockcorner').onchange = () => call('clock', { corner: $('clockcorner').value }); $('unit').onchange = () => call('clock', { unit: $('unit').value });
 $('placeform').onsubmit = async (e) => {
   e.preventDefault(); $('placemsg').textContent = ''; $('places').replaceChildren();

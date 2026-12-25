@@ -3,6 +3,7 @@
 const path = require('path');
 const { parseTime } = require('./links');
 const { GENRES, SCENES, HOLIDAYS } = require('./radio');
+const Lyrics = require('./lyrics');
 const EQ = require('./eq'), media = require('./media'), Theme = require('./theme');
 const bool = (x) => typeof x === 'boolean', num = (a, b) => (x) => Number.isFinite(x) && x >= a && x <= b, one = (...o) => (x) => o.includes(x);
 const text = (n) => (x) => typeof x === 'string' && x.length <= n, clock = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
@@ -18,6 +19,8 @@ const RULES = {
 const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x) || (typeof x === 'string' && x.startsWith('s:') && RULES.scene(x.slice(2)));
 const isQuiet = (q) => !!q && bool(q.on) && clock(q.from) && clock(q.to) && q.from !== q.to && one(0, 10, 25, 50)(q.level);
 const isLook = (l) => !!l && num(30, 130)(l.bright) && num(0, 24)(l.blur) && num(0, 200)(l.color);
+const isLyrics = (l) => !!l && bool(l.on) && Lyrics.PLACES.includes(l.place) && one('one', 'few')(l.lines) && one('s', 'm', 'l')(l.size) && num(0, 100)(l.clear) && one('dark', 'theme')(l.tint);
+const isShift = num(-30, 30);
 const isPlace = (p) => !!p && text(80)(p.name) && num(-90, 90)(p.lat) && num(-180, 180)(p.lon);
 const isRule = (r) => !!r && typeof r.exe === 'string' && /^[^\\/:*?"<>|]{1,80}\.exe$/i.test(r.exe) && PICK(r.pick);
 const isKey = (k) => k === '' || (typeof k === 'string' && k.length <= 40 && /^[\w+,./;=-]+$/.test(k));
@@ -66,7 +69,9 @@ function clean(raw, defaults) {
   s.before = place(raw.before);
   const h = raw.holiday || {}; s.holiday.on = h.on === true; s.holiday.before = place(h.before);
   for (const [id] of HOLIDAYS) { if (h.picks && typeof h.picks[id] === 'string' && PICK(h.picks[id])) s.holiday.picks[id] = h.picks[id]; if (h.applied === id) s.holiday.applied = id; }
+  if (isLyrics(raw.lyrics)) { const l = raw.lyrics; s.lyrics = { on: l.on, place: l.place, lines: l.lines, size: l.size, clear: l.clear, tint: l.tint }; }
+  s.shifts = Object.fromEntries(Object.entries(raw.shifts && typeof raw.shifts === 'object' ? raw.shifts : {}).filter(([k, v]) => /^[\w-]{1,80}$/.test(k) && k !== '__proto__' && isShift(v) && v).slice(-500));
   if (text(20)(raw.seenVersion)) s.seenVersion = raw.seenVersion;
   return s;
 }
-module.exports = { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, CORNERS, clock, parseTime };
+module.exports = { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift, CORNERS, clock, parseTime };

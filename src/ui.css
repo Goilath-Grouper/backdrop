@@ -137,3 +137,12 @@ li .tag{left:40px;line-height:20px;top:9px}
 .two input[type=time]{margin-top:6px;font-weight:400}
 .hint+.hint{margin-top:16px}
 @media(max-width:800px){#holidays{grid-template-columns:1fr}}
+
+/* lyrics: the picker is a small screen with nine spots */
+#lyrstate{margin:12px 0 0;font-weight:600;overflow-wrap:anywhere}#lyrstate:empty{display:none}#lyropts{display:grid;grid-template-columns:240px 1fr;gap:16px 28px;margin-top:16px}.cap{margin:0 0 8px;font-weight:600}
+#lyrplace{display:grid;grid-template-columns:repeat(3,1fr);aspect-ratio:16/9;padding:5px;gap:3px;background:var(--deep);border:2px solid var(--line);border-radius:8px}
+#lyrplace button{height:auto;padding:0;display:grid;place-items:center;background:none;border:0;border-radius:4px}#lyrplace button:hover{background:var(--btn)}#lyrplace i{width:55%;height:5px;border-radius:3px;background:var(--dim);opacity:.6}
+#lyrplace [aria-pressed=true]{background:var(--go)}#lyrplace [aria-pressed=true] i{background:var(--deep);opacity:1}
+#lyrset>label,#lyrtime label{display:block;font-weight:600}#lyrset input,#lyrtime input{margin-top:8px}#lyrtime{display:flex;gap:16px;align-items:end;margin-top:18px}#lyrtime label{flex:1}#lyrtime button{height:32px}
+#lyrset .two>label:not(.check){flex:1 1 130px}#lyrset .two{gap:16px}
+@media(max-width:800px){#lyropts{grid-template-columns:1fr}#lyrplace{max-width:300px}}

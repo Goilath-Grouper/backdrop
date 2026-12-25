@@ -6,7 +6,8 @@ const EQ = require('./eq');
 const { Deck } = require('./deck');
 const media = require('./media');
 const os = require('os');
-const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet } = require('./clean');
+const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
+const Lyrics = require('./lyrics');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -30,6 +31,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
   theme: { name: 'red', base: '#7d0f19', accent: '#f4c550' },
   clock: { on: false, corner: 'tr', h24: false, date: true, weather: false, unit: 'f', place: null },
+  lyrics: { ...Lyrics.DEFAULT }, shifts: {}, // shifts: seconds the words were moved, for each song
   quiet: { on: false, from: '22:00', to: '07:00', level: 0 },
   holiday: { on: false, picks: Object.fromEntries(HOLIDAYS.map((h) => [h[0], h[4]])), applied: '', before: null },
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
@@ -74,7 +76,7 @@ const makeDeck = (name, selected, select) => new Deck(name, {
     const v = byId(store.music); return v && v.audio ? store.videos.filter((x) => x.audio) : []; // your own songs play one after another
   },
   changed: (_d, quiet) => (quiet ? push() : configure()),
-  playing: (d) => { if (d === audible()) { applyEq(); showName(d); } watchStill(d); push(); },
+  playing: (d) => { if (d === audible()) { applyEq(); showName(d); } watchStill(d); lyricsNow(); push(); },
   gaveUp: (d, text) => {
     if (d.name === 'music') { stopMusic(); musicError = text; }
     else if (d.name === 'main') { store.on = false; save(); closePapers(); }
@@ -118,7 +120,7 @@ function snapshot() {
   if (target !== 'main' && (store.display !== 'each' || !displays.some((d) => String(d.id) === target))) target = 'main';
   return { ...store, ...describe(viewDeck(), store.on), target, media: `http://localhost:${port}/${media.key}`,
     version: app.getVersion(), installed: INSTALLED, update: updater ? updater.state : { kind: 'idle' }, wall: ((v) => v && v.radio ? { id: v.id, title: v.title, list: v.list, radio: true } : null)(viewDeck().video), musicNow: { ...describe(musicDeck, store.musicOn), error: musicError, video: ((v) => v && { id: v.id, title: v.title, list: v.list, cover: v.cover, file: v.file, audio: v.audio, radio: v.radio, thumb: v.thumb })(musicDeck.video) },
-    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
+    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), lyricsNow: lyricsState(), quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
     browsing: !!browse, pick, signedIn, signin, eqFailed, url: browse ? browse.webContents.getURL() : '', clip,
     videos: store.videos.map(({ items, ...x }) => ({ ...x, count: items ? items.length : 0 })), userPaused,
     displays: displays.map((d, i) => ({ id: d.id, main: i === 0, name: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} x ${Math.round(d.size.height * d.scaleFactor)})` })) };
@@ -131,6 +133,7 @@ function push() {
     { label: userPaused ? 'Resume' : 'Pause', enabled: store.on || store.musicOn, click: actions.pause },
     { label: 'Next', enabled: skippable().canAdvance(), click: () => skippable().advance() },
     { label: 'Sound', type: 'checkbox', checked: store.sound, click: () => actions.set('sound', !store.sound) },
+    { label: 'Lyrics', type: 'checkbox', checked: store.lyrics.on, click: () => actions.lyrics({ on: !store.lyrics.on }) },
     { label: 'Random song', click: () => actions.random() },
     { label: 'Random wallpaper', click: () => actions.randomScene() },
     { label: 'Stop music', enabled: store.musicOn, click: () => { stopMusic(); push(); } },
@@ -158,15 +161,16 @@ function configure() {
   const tell = (p, more) => {
     const c = p.win.isDestroyed() ? null : p.deck.config('/' + media.key); if (!c) return;
     const leads = windowOf(p.deck) === p;
-    p.win.webContents.send('config', { ...c, loop: c.loop || !leads, volume: leads ? volume(p.deck) : 0, paused: isPaused(p.deck), ...more });
+    p.win.webContents.send('config', { ...c, loop: c.loop || !leads, volume: leads ? volume(p.deck) : 0, paused: isPaused(p.deck), beat: leads && p.deck === heard && !!(words && words.lines), ...more });
   };
-  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p) }));
+  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p), lyrics: lyricsStyle(p) }));
   if (musicPaper) {
     tell(musicPaper, { mini: true, fit: 'fit', accent });
     // Your own songs have no picture, so their player can stay out of sight. YouTube's has to be visible.
     const hide = store.hideOwn && !!(musicDeck.video && musicDeck.video.audio);
     if (!musicPaper.win.isDestroyed() && musicPaper.hidden !== hide) { musicPaper.hidden = hide; if (hide) musicPaper.win.hide(); else musicPaper.win.showInactive(); }
   }
+  lyricsNow();
   push();
 }
 
@@ -211,6 +215,57 @@ async function vizLoop() {
   }
 }
 
+/* ---- lyrics, from LRCLIB ---- */
+let words = null; // the song being shown: { key, id, title, kind, name, lines }
+let looked = new Map(); // what LRCLIB said about each song, so repeats don't ask again
+let lyricsWait = 0; // after a refusal or no connection, don't ask again before this
+const lyricsState = () => (words ? { id: words.id, title: words.title, kind: words.kind, name: words.name || '', loose: !!words.loose, shift: store.shifts[words.id] || 0 } : null);
+const toPapers = (name, data) => papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send(name, data); });
+/** Where and how the words show on one screen, leaving room for whatever else sits on that edge. */
+function lyricsStyle(p) {
+  const l = store.lyrics; if (!l.on) return null;
+  const [v] = l.place, edge = v === 't' ? 'top' : 'bottom', c = clockFor(p), player = !!musicPaper && !musicPaper.hidden && store.corner === l.place && p.displayId === screen.getPrimaryDisplay().id;
+  const lift = v === 'm' ? 0 : (player ? 212 : 0) + (c && c.corner === l.place ? 190 : 0);
+  return { place: l.place, lines: l.lines, size: l.size, clear: l.clear, tint: l.tint, base: Theme.colors(store.theme).deep, lift, over: v !== 'm' && store.viz && (store.vizStyle === 'bars' || store.vizStyle === 'wave') && store.vizPlace === edge };
+}
+const sendWords = () => toPapers('lyrics', words && words.lines ? { lines: words.lines, shift: store.shifts[words.id] || 0 } : null);
+/** Looks up the song that's playing now, if it's a new one. */
+function lyricsNow() {
+  const d = audible(), h = d.heard, v = d.video;
+  const go = store.lyrics.on && v && v.id !== 'scene' && v.kind !== 'scene' && d.now && h && h.seq === d.seq && h.title;
+  // An advert has its own length, so the length is part of what makes a song "the same"
+  const key = go ? `${d.seq} ${Math.round(h.duration || 0)} ${h.title}` : '';
+  if ((words ? words.key : '') === key) return;
+  if (!key) { words = null; sendWords(); push(); return; }
+  words = { key, id: d.now.id, title: h.title, kind: 'looking' }; sendWords(); push();
+  findWords(words, h);
+}
+async function findWords(w, h) {
+  const g = Lyrics.guess(h.title, h.author), known = `${g.artist}|${g.track}`; let got = looked.get(known);
+  if (!got) {
+    got = [];
+    try {
+      if (Date.now() < lyricsWait) throw new Error('waiting');
+      for (const url of Lyrics.queries(g)) {
+        const r = await net.fetch(url, { headers: { 'User-Agent': `Backdrop/${app.getVersion()} (https://github.com/Goilath-Grouper/backdrop)` }, signal: AbortSignal.timeout(20000) });
+        if (r.status === 429) lyricsWait = Date.now() + Math.min(600, Math.max(30, Number(r.headers.get('retry-after')) || 60)) * 1000;
+        if (!r.ok) throw new Error(String(r.status));
+        got = got.concat(await r.json());
+        if (words !== w) return; // the song changed meanwhile
+        if (Lyrics.choose(got, g, h.title, h.duration).kind === 'found') break;
+      }
+      looked.set(known, got); if (looked.size > 40) looked.delete(looked.keys().next().value);
+    } catch {
+      if (words !== w) return;
+      w.kind = 'offline'; push();
+      setTimeout(() => { if (words === w && store.lyrics.on) findWords(w, h); }, Math.max(60000, lyricsWait - Date.now()));
+      return;
+    }
+  }
+  Object.assign(w, Lyrics.choose(got, g, h.title, h.duration));
+  sendWords(); configure();
+}
+
 /* ---- the song's name, and skipping videos that are only a picture ---- */
 let namedSeq = 0;
 function showName(d) {
@@ -218,7 +273,8 @@ function showName(d) {
   if (!store.songName || d.seq === namedSeq || !d.now || !d.now.title || !(d === musicDeck || v.id === 'radio' || v.list || v.kind === 'song')) return;
   namedSeq = d.seq;
   const taken = [store.clock.on && store.clock.corner, musicPaper && !musicPaper.hidden && store.corner];
-  const corner = ['bl', 'br', 'tl', 'tr'].find((c) => !taken.includes(c));
+  const free = ['bl', 'br', 'tl', 'tr'].filter((c) => !taken.includes(c)), l = store.lyrics;
+  const corner = free.find((c) => !l.on || c[0] !== l.place[0]) || free.find((c) => c !== l.place) || free[0]; // away from the lyrics if there's room
   papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send('song', { title: d.now.title, corner, lift: store.viz && store.vizStyle !== 'circle' && store.vizPlace === (corner[0] === 'b' ? 'bottom' : 'top') }); });
 }
 // A tiny gray copy of the current picture, taken inside the player's page
@@ -322,7 +378,11 @@ function stopMusic() { store.musicOn = false; save(); closeMusic(); musicDeck.re
 ipcMain.on('wallpaper', (e, type, data) => {
   const p = [...papers, musicPaper].find((x) => x && !x.win.isDestroyed() && x.win.webContents === e.sender);
   if (!p) return;
-  if (type === 'hello') return configure();
+  if (type === 'hello') { configure(); return sendWords(); }
+  if (type === 'time') { if (words && words.lines && p.deck === audible() && data.seq === p.deck.seq) toPapers('beat', { t: Number(data.t) || 0, going: !!data.going }); return; }
+  if (type === 'playing' && data && data.seq === p.deck.seq && windowOf(p.deck) === p) {
+    const v = p.deck.video || {}; p.deck.heard = { seq: data.seq, title: String(data.title || (v.list || v.radio ? '' : v.title) || '').slice(0, 300), author: String(data.author || '').slice(0, 200), duration: Number(data.duration) || 0 };
+  }
   if (windowOf(p.deck) === p) p.deck.hear(type, data || {}); // other screens just follow the first one
 });
 
@@ -659,6 +719,15 @@ const actions = {
     if (RULES.corner(change.corner)) c.corner = change.corner; if (['f', 'c'].includes(change.unit)) c.unit = change.unit;
     if (isPlace(change.place)) c.place = { name: change.place.name, lat: change.place.lat, lon: change.place.lon };
     store.clock = c; save(); configure(); getWeather();
+  },
+  lyrics(change) {
+    const l = { ...store.lyrics, ...Object.fromEntries(Object.entries(change || {}).filter(([k]) => Object.hasOwn(Lyrics.DEFAULT, k))) }; if (!isLyrics(l)) return;
+    store.lyrics = l; save(); configure(); if (l.on) toPapers('sample');
+  },
+  lyricsShift(id, s) {
+    if (!words || words.id !== id || !isShift(s)) return;
+    delete store.shifts[id]; if (s) store.shifts[id] = s; // newest last, so the oldest go first when the list is full
+    save(); sendWords(); push();
   },
   async findPlace(q) {
     q = String(q || '').trim().slice(0, 80); if (!q) return { error: 'Type a city name.' };
