@@ -1,1 +1,1 @@
-Random songs now play as your wallpaper. You can switch them back to separate music on the Sound tab.
+Simpler main screen, random wallpapers by theme, favorites, search in your list, quick controls from the icon near the clock, song names on the desktop, new visualizer styles, quiet hours and holiday wallpapers.

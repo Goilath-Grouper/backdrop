@@ -2,12 +2,13 @@
 <html lang="en"><head><meta charset="utf-8"><title>Backdrop</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com http://localhost:*; media-src http://localhost:*">
 <link rel="stylesheet" href="ui.css"></head><body>
-<form id="add"><label for="link">YouTube video or playlist link</label>
-<div class="row"><input id="link" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=..."><button type="button" id="pasteLink">Paste</button><button type="button" id="copyLink">Copy</button><button type="button" id="goMusic">Play as music</button><button class="main" id="go">Set as wallpaper</button></div>
-<p id="msg" role="alert"></p></form>
-<form id="find"><label for="q">Or search for music videos and playlists</label>
+<form id="add"><label for="link">Paste a YouTube link, or type what to search for</label>
+<div class="row"><input id="link" autocomplete="off" spellcheck="false" placeholder="Link, artist, song or mood"><button type="button" id="pasteLink">Paste</button><button type="button" id="goMusic" hidden>Play as music</button><button class="main" id="go">Search</button><button type="button" id="more" aria-expanded="false" aria-controls="extra1">More</button></div>
+<p id="msg" role="alert"></p>
+<div id="extra1" hidden><div class="row"><label>Search on<select id="site2"><option value="music">YouTube Music</option><option value="youtube">YouTube</option></select></label><button type="button" id="copyLink">Copy what's in the box</button></div>
+<div id="acct"><p id="who"></p><button type="button" id="signin">Sign in to YouTube Music</button><button type="button" id="music">Open in my browser</button><button type="button" id="library">My library</button><button type="button" id="signout">Sign out</button></div></div></form>
+<form id="find" hidden><label for="q">Search</label>
 <div class="row"><input id="q" autocomplete="off" placeholder="Artist, song, playlist or mood"><button type="button" id="pasteQ">Paste</button><select id="site" aria-label="Where to search"><option value="music">YouTube Music</option><option value="youtube">YouTube</option></select><button>Search</button></div></form>
-<div id="acct"><p id="who"></p><button type="button" id="signin">Sign in to YouTube Music</button><button type="button" id="music">Open in my browser</button><button type="button" id="library">My library</button><button type="button" id="signout">Sign out</button></div>
 <div id="bar2" hidden><div class="row"><button type="button" id="done">Close search</button><button type="button" id="back">Back</button><span id="slot"></span></div>
 <div class="row addr"><label for="url">Web link</label><input id="url" readonly><button type="button" id="copyUrl">Copy</button></div>
 <div class="row pick"><p id="picked" role="status"></p><button type="button" id="useSong">Use this video</button><button type="button" id="useMusic">Play as music</button><button type="button" class="main" id="useList">Use whole playlist</button></div></div>
@@ -21,44 +22,53 @@
   <div id="targets" class="chips" role="group" aria-label="Screen to set up" hidden></div>
   <div id="now"><div id="screen"><img id="shot" alt="" hidden><div id="icons" aria-hidden="true"><i></i><i></i><i></i></div><div id="bar" aria-hidden="true"></div></div>
     <div id="info"><h1 id="title"></h1><p id="track"></p><p id="status" role="status"></p>
-    <div class="row" id="ctl"><button id="pause">Pause</button><button id="next">Next</button><button id="keep">Keep this song</button><button id="off">Turn off</button></div></div></div>
+    <div class="row" id="ctl"><button id="pause">Pause</button><button id="next">Next</button><button id="fav" class="heart" aria-pressed="false">&#9829; Favorite</button><button id="keep">Keep this song</button><button id="off">Turn off</button></div></div></div>
   <div class="row addr" id="linkrow"><label for="nowlink">Web link</label><input id="nowlink" readonly><button id="copyNow">Copy</button><button id="openNow">Open</button></div>
-  <div id="libhead"><h2>Your wallpapers</h2><button id="addFiles">Add video files from this PC</button></div>
+  <div class="row" id="scenebar"><select id="scene" aria-label="Theme for random wallpapers"></select><button id="randomScene">Random wallpaper</button><button id="addFiles">Add video files from this PC</button></div>
+  <div id="libhead"><h2>Your wallpapers</h2><div class="row" id="libtools"><input id="libq" type="search" autocomplete="off" placeholder="Find in your list" aria-label="Find in your list"><select id="sort" aria-label="Sort by"><option value="new">Newest first</option><option value="name">By name</option><option value="fav">Favorites first</option></select></div></div>
   <div id="groups" class="chips"></div>
   <form id="groupform" class="row" hidden><input id="groupname" maxlength="24" autocomplete="off" placeholder="Group name, like Chill or Cars" aria-label="Group name"><button class="main">Save group</button><button type="button" id="groupcancel">Cancel</button></form>
   <ul id="grid"></ul><p id="none"></p>
 </section>
 <aside>
-  <fieldset id="trim"><legend>Loop part of this video</legend>
-    <div class="row"><label>From<input id="start" placeholder="0:00"></label><label>To<input id="end" placeholder="End"></label></div><p id="trimmsg" role="alert"></p></fieldset>
   <div><label class="check"><input type="checkbox" id="cycle"><span id="cyclename">Cycle through all my wallpapers</span></label>
     <label class="check"><input type="checkbox" id="shuffle">Shuffle</label></div>
   <label>Change video<select id="every"><option value="0">When it ends</option><option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option></select></label>
   <label>Picture<select id="fit"><option value="fill">Fill the screen</option><option value="fit">Show the whole video</option></select></label>
   <label class="check"><input type="checkbox" id="aboveBar">Keep video above the taskbar</label>
   <label>Show on<select id="display"></select></label>
+  <details id="tune"><summary>Adjust this video</summary>
+  <fieldset id="trim"><legend>Loop part of this video</legend>
+    <div class="row"><label>From<input id="start" placeholder="0:00"></label><label>To<input id="end" placeholder="End"></label></div><p id="trimmsg" role="alert"></p></fieldset>
   <fieldset id="look"><legend>Adjust this wallpaper</legend>
     <label>Brightness <output id="lbo"></output><input type="range" id="lb" min="30" max="130" step="5"></label>
     <label>Blur <output id="lfo"></output><input type="range" id="lf" min="0" max="24" step="1"></label>
     <label>Color <output id="lco"></output><input type="range" id="lc" min="0" max="200" step="10"></label>
     <button id="lookreset">Reset</button></fieldset>
+  </details>
 </aside></main>
 <div id="soundp" class="page" role="tabpanel" aria-labelledby="tab-soundp" hidden>
   <section class="panel" id="musicp"><h2>Separate music</h2>
     <div id="musicrow"><img id="mshot" alt="" hidden><div id="minfo"><p id="mtitle"></p><p id="mtrack"></p><p id="mstatus" role="status"></p>
       <div class="row"><button id="mnext">Next song</button><button id="mkeep">Keep this song</button><button id="mstop">Stop music</button><button id="mstart">Play again</button></div></div></div>
     <div class="row two"><label>Random songs from<select id="genre"></select></label><label>Play them as<select id="randomAs"><option value="wallpaper">Wallpaper with sound</option><option value="music">Separate music</option></select></label><button id="random2" class="main">Play a random song</button><button id="addMusic">Add music files from this PC</button></div>
+    <label class="check"><input type="checkbox" id="skipStill">Skip songs that are only a still picture</label>
+    <label class="check"><input type="checkbox" id="songName">Show the song's name on the desktop when it starts</label>
+    <p class="hint">A still picture is spotted after about 10 seconds, then the next song starts. That video isn't picked again.</p>
     <p class="hint">Plays sound from one video or playlist while a different wallpaper shows. The music appears as a small player in a corner of your desktop, because YouTube doesn't allow hiding it. Your own music files can play out of sight.</p>
     <div class="row two"><label>Corner<select id="corner"><option value="br">Bottom right</option><option value="bl">Bottom left</option><option value="tr">Top right</option><option value="tl">Top left</option></select></label>
       <label class="check"><input type="checkbox" id="musicInGames">Keep music playing during fullscreen games</label></div>
     <label class="check" id="hidewrap"><input type="checkbox" id="hideOwn">Hide the player for my own music files</label>
     <label class="narrow">Sleep timer <output id="sleepleft"></output><select id="sleep"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></label>
     <p class="hint">When the time is up the sound fades out and stops. The wallpaper stays on.</p></section>
+  <section class="panel"><h2>Quiet hours</h2><label class="check"><input type="checkbox" id="quieton">Turn the sound down at set times</label>
+    <div class="row two"><label>From<input type="time" id="quietfrom"></label><label>Until<input type="time" id="quietto"></label><label>Volume during that time<select id="quietlevel"><option value="0">Off</option><option value="10">Very quiet (10%)</option><option value="25">Quiet (25%)</option><option value="50">Half</option></select></label></div><p id="quietmsg" class="err" role="alert"></p></section>
   <section id="eq" class="panel"><h2>Equalizer <span id="eqstate"></span></h2>
     <div class="row" id="eqtop"><label class="check"><input type="checkbox" id="eqon">Use equalizer</label>
       <select id="preset" aria-label="Equalizer preset"></select><button id="eqreset">Reset</button></div>
     <div id="bands"></div><p id="eqmsg" role="alert"></p></section>
-  <section class="panel"><h2>Visualizer</h2><label class="check"><input type="checkbox" id="viz">Show gold bars on the desktop that move with the sound</label><p id="vizmsg" class="hint"></p></section>
+  <section class="panel"><h2>Visualizer</h2><label class="check"><input type="checkbox" id="viz">Show a visualizer on the desktop that moves with the sound</label>
+    <div class="row two"><label>Style<select id="vizStyle"><option value="bars">Bars</option><option value="wave">Wave</option><option value="circle">Circle</option><option value="glow">Glow around the edges</option></select></label><label id="vizwhere">Where<select id="vizPlace"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label></div><p id="vizmsg" class="hint"></p></section>
 </div>
 <div id="lookp" class="page" role="tabpanel" aria-labelledby="tab-lookp" hidden>
   <section class="panel"><h2>Color theme</h2><div id="themes"></div>
@@ -77,6 +87,8 @@
   <section class="panel"><h2>Day and night</h2><label class="check"><input type="checkbox" id="schedon">Switch wallpapers by time of day</label>
     <div class="sched"><label>Day starts<input type="time" id="day"></label><label>Day wallpaper<select id="dayPick"></select></label>
     <label>Night starts<input type="time" id="night"></label><label>Night wallpaper<select id="nightPick"></select></label></div><p id="schedmsg" class="err" role="alert"></p></section>
+  <section class="panel"><h2>Holidays</h2><label class="check"><input type="checkbox" id="holion">Switch to holiday wallpapers by itself</label><div id="holidays"></div>
+    <p class="hint">Changes when the holiday starts and goes back to your own wallpaper when it's over. Day and night switching waits until then.</p></section>
   <section class="panel"><h2>Wallpapers for certain apps</h2><p class="hint first">Shows a wallpaper whenever an app or game is open, and goes back when it closes.</p>
     <div id="rules"></div>
     <div class="row two"><label>App that's open now<select id="ruleapp"></select></label><label>Wallpaper<select id="rulepick"></select></label><button id="ruleadd">Add</button><button id="rulescan">Refresh apps</button></div></section>
@@ -95,6 +107,6 @@
   <section class="panel"><h2>Windows</h2>
     <label class="narrow">Pause during<select id="pauseWhen"><option value="fullscreen">Fullscreen games and apps</option><option value="maximized">Any maximized window too</option><option value="never">Never pause</option></select></label>
     <label class="check"><input type="checkbox" id="startup">Start with Windows</label>
-    <p class="hint">Closing this window leaves the wallpaper running. To quit, right-click the Backdrop icon near the clock.</p></section>
+    <p class="hint">Closing this window leaves the wallpaper running. Click the Backdrop icon near the clock for quick controls, or right-click it to quit.</p></section>
 </div>
 <script src="theme.js"></script><script src="ui.js"></script></body></html>

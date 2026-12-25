@@ -12,10 +12,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000}
 .mini::after{content:"";position:fixed;inset:0;border:2px solid var(--go);pointer-events:none}
 #veil{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .45s ease;pointer-events:none}#veil.on{opacity:1}
 #label{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:22px;text-align:center;font:600 19px/1.35 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:var(--go);background:#0d0b08;overflow-wrap:anywhere}
+#song{position:absolute;max-width:46%;margin:30px 36px;padding:10px 0;color:var(--go);font:600 clamp(18px,1.7vw,32px)/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;text-shadow:0 1px 3px #000d,0 2px 18px #000b;opacity:0;transition:opacity .9s ease;pointer-events:none;overflow-wrap:anywhere}#song.on{opacity:1}
 #clock{position:absolute;display:none;margin:28px 34px;color:var(--go);font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;text-shadow:0 1px 3px #000c,0 2px 18px #000a}
 #clock .t{font-size:clamp(46px,5.4vw,104px);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}#clock .t small{font-size:.38em;font-weight:400;margin-left:.25em;letter-spacing:0}
 #clock .d{margin-top:.35em;white-space:pre-line;line-height:1.35;font-size:clamp(16px,1.35vw,26px)}
-</style></head><body><div id="area"><div id="box"><div id="p"></div></div><video id="film" playsinline></video><canvas id="viz"></canvas><div id="label"></div><div id="veil"></div><div id="clock"><div class="t"></div><div class="d"></div></div></div>
+</style></head><body><div id="area"><div id="box"><div id="p"></div></div><video id="film" playsinline></video><canvas id="viz"></canvas><div id="label"></div><div id="veil"></div><div id="song"></div><div id="clock"><div class="t"></div><div class="d"></div></div></div>
 <script>
 const $ = (id) => document.getElementById(id), film = $('film');
 let cfg = null, yt = null, ytReady = false, apiAsked = false, loadedSeq = null, asked = null, askedAt = 0, ended = null;
@@ -132,23 +133,49 @@ function loadApi() {
   document.head.append(s);
 }
 
-// Gold bars that move with the sound
+// The visualizer: four styles, all drawn from the same 48 levels (low to high)
 const bars = $('viz'), pen = bars.getContext('2d');
-let want = null, have = new Array(48).fill(0), drawing = false;
+let want = null, have = new Array(48).fill(0), drawing = false, placed = '';
+function placeViz() {
+  const v = (cfg && cfg.viz) || { style: 'bars', place: 'bottom' }, k = v.style + v.place; if (k === placed) return v; placed = k;
+  const st = bars.style, box = (t, b, h) => { st.top = t; st.bottom = b; st.height = h; };
+  if (v.style === 'glow' || v.style === 'circle') box('0', 'auto', '100%');
+  else if (v.place === 'top') box('0', 'auto', '18%'); else if (v.place === 'middle') box('38%', 'auto', '24%'); else box('auto', '0', '18%');
+  return v;
+}
+const loud = (a, b) => { let m = 0; for (let i = a; i < b; i++) m += have[i]; return m / (b - a); };
 function draw() {
-  const w = bars.clientWidth, h = bars.clientHeight;
+  const v = placeViz(), soft = v.style === 'glow' ? 0.2 : 1, w = Math.round(bars.clientWidth * soft), h = Math.round(bars.clientHeight * soft);
   if (bars.width !== w || bars.height !== h) { bars.width = w; bars.height = h; }
   pen.clearRect(0, 0, w, h);
   let alive = false;
-  const step = w / have.length, gold = pen.createLinearGradient(0, h, 0, 0);
-  const c = (cfg && cfg.accent) || '#f4c550'; gold.addColorStop(0, c); gold.addColorStop(1, `color-mix(in srgb, ${c}, white 45%)`); pen.fillStyle = gold;
-  for (let i = 0; i < have.length; i++) {
-    const to = want ? want[i] / 255 : 0;
-    have[i] += (to - have[i]) * (to > have[i] ? 0.45 : 0.14);
-    if (have[i] > 0.004) { alive = true; pen.fillRect(i * step + step * 0.18, h - have[i] * h, step * 0.64, have[i] * h); }
-  }
+  for (let i = 0; i < 48; i++) { const to = want ? want[i] / 255 : 0; have[i] += (to - have[i]) * (to > have[i] ? 0.45 : 0.14); if (have[i] > 0.004) alive = true; }
+  const c = (cfg && cfg.accent) || '#f4c550', pale = `color-mix(in srgb, ${c}, white 45%)`;
+  if (alive) STYLES[v.style](w, h, c, pale, v.place);
   if (alive || want) requestAnimationFrame(draw); else { pen.clearRect(0, 0, w, h); drawing = false; }
 }
+const STYLES = {
+  bars(w, h, c, pale, place) {
+    const step = w / 48, g = pen.createLinearGradient(0, place === 'top' ? 0 : h, 0, place === 'top' ? h : 0); g.addColorStop(0, c); g.addColorStop(1, pale); pen.fillStyle = place === 'middle' ? c : g;
+    for (let i = 0; i < 48; i++) { const t = have[i] * h; pen.fillRect(i * step + step * 0.18, place === 'top' ? 0 : place === 'middle' ? (h - t) / 2 : h - t, step * 0.64, t); }
+  },
+  wave(w, h, c, pale, place) {
+    const base = place === 'top' ? 0 : place === 'middle' ? h / 2 : h, dir = place === 'top' ? 1 : -1, reach = place === 'middle' ? h / 2 : h;
+    const line = (d) => { pen.beginPath(); pen.moveTo(0, base); for (let i = 0; i < 48; i++) { const x = (i + 0.5) * w / 48, y = base + d * have[i] * reach, nx = Math.min(47, i + 1), mx = (x + (nx + 0.5) * w / 48) / 2, my = (y + base + d * have[nx] * reach) / 2; pen.quadraticCurveTo(x, y, mx, my); } pen.lineTo(w, base); };
+    for (const d of place === 'middle' ? [-1, 1] : [dir]) { line(d); pen.globalAlpha = 0.35; pen.fillStyle = c; pen.fill(); pen.globalAlpha = 1; pen.strokeStyle = pale; pen.lineWidth = 3; pen.stroke(); }
+  },
+  circle(w, h, c, pale) {
+    const r = Math.min(w, h) * (0.16 + loud(0, 6) * 0.03), cx = w / 2, cy = h / 2, long = Math.min(w, h) * 0.17;
+    pen.lineCap = 'round'; pen.lineWidth = Math.max(3, r * 0.045); pen.strokeStyle = c;
+    for (let i = 0; i < 96; i++) { const v = have[i < 48 ? i : 95 - i], a = Math.PI / 2 + (i + 0.5) / 96 * Math.PI * 2, x = Math.cos(a), y = Math.sin(a), e = r + 4 + v * long; pen.beginPath(); pen.moveTo(cx + x * r, cy + y * r); pen.lineTo(cx + x * e, cy + y * e); pen.stroke(); }
+    pen.strokeStyle = pale; pen.lineWidth = 2; pen.beginPath(); pen.arc(cx, cy, r - 6, 0, 7); pen.stroke();
+  },
+  glow(w, h, c) {
+    const low = loud(0, 10), mid = loud(10, 30), side = (x0, y0, x1, y1, k) => { const g = pen.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, c); g.addColorStop(1, 'transparent'); pen.globalAlpha = Math.min(0.85, k); pen.fillStyle = g; pen.fillRect(0, 0, w, h); };
+    const d = Math.min(w, h) * (0.1 + low * 0.22);
+    side(0, h, 0, h - d, low); side(0, 0, 0, d, low); side(0, 0, d, 0, mid); side(w, 0, w - d, 0, mid); pen.globalAlpha = 1;
+  },
+};
 host.onLevels((l) => { want = l; if (l && !drawing) { drawing = true; requestAnimationFrame(draw); } });
 function drawClock() {
   const c = cfg && cfg.clock, el = $('clock'); el.style.display = c ? 'block' : 'none'; if (!c) return;
@@ -162,6 +189,13 @@ function drawClock() {
   el.lastChild.textContent = parts.join('\n');
 }
 setInterval(drawClock, 1000);
+let songTimer = null;
+host.onSong((s) => { // the title fades in for a few seconds
+  const el = $('song'), [v, h] = s.corner, st = el.style;
+  clearTimeout(songTimer); el.textContent = s.title;
+  st.top = v === 't' ? (s.lift ? '18%' : 0) : ''; st.bottom = v === 'b' ? (s.lift ? '18%' : 0) : ''; st.left = h === 'l' ? 0 : ''; st.right = h === 'r' ? 0 : ''; st.textAlign = h === 'l' ? 'left' : 'right';
+  songTimer = setTimeout(() => { el.className = 'on'; songTimer = setTimeout(() => { el.className = ''; }, 6500); }, 900);
+});
 
 // A new video fades out the old one first. Until that's done the old settings stay in charge.
 let waiting = null, veilTimer = null;

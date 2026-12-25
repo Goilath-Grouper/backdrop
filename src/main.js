@@ -6,8 +6,8 @@ const EQ = require('./eq');
 const { Deck } = require('./deck');
 const media = require('./media');
 const os = require('os');
-const { clean, RULES, PICK, isLook, isPlace, isRule, isKey } = require('./clean');
-const { Radio, GENRES } = require('./radio');
+const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet } = require('./clean');
+const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
 const { Updater } = require('./updater');
@@ -27,13 +27,15 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   groups: [], group: null, // group = the one being shown and cycled through
   sched: { on: false, day: '07:00', night: '19:00', dayPick: '', nightPick: '', applied: '' },
   autoUpdate: true, seenVersion: '',
-  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', onBattery: 'light', whenBusy: 'light',
+  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
   theme: { name: 'red', base: '#7d0f19', accent: '#f4c550' },
   clock: { on: false, corner: 'tr', h24: false, date: true, weather: false, unit: 'f', place: null },
+  quiet: { on: false, from: '22:00', to: '07:00', level: 0 },
+  holiday: { on: false, picks: Object.fromEntries(HOLIDAYS.map((h) => [h[0], h[4]])), applied: '', before: null },
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
   keysOn: true, keys: { pause: 'Control+Alt+P', next: 'Control+Alt+N', random: 'Control+Alt+R', mute: 'Control+Alt+M', louder: 'Control+Alt+PageUp', quieter: 'Control+Alt+PageDown' },
 };
-let store = { ...DEFAULTS }, ui = null, tray = null, port = 0, quitting = false;
+let store = { ...DEFAULTS }, ui = null, mini = null, tray = null, port = 0, quitting = false;
 let papers = []; // {win, displayId, parent, deck}
 let musicPaper = null, musicError = '', target = 'main'; // target = which screen you're choosing for
 let deadKeys = [];
@@ -60,17 +62,19 @@ const byId = (id) => store.videos.find((v) => v.id === id) || null;
 
 /* ---- decks: what plays where ---- */
 /** The wallpapers that cycling goes through: the chosen group, or everything that isn't music. */
-let radios = {}; // one random-song picker for the wallpaper, one for separate music
-const radioFor = (name) => radios[name] || (radios[name] = new Radio(store.radio));
+let radios = {}; // the random pickers, one for each deck and kind ('radio' = songs, 'scene' = wallpapers)
+const radioFor = (name, kind = 'radio') => radios[name + kind] || (radios[name + kind] = new Radio(kind, store[kind]));
+const isRandom = (id) => id === 'radio' || id === 'scene';
 const pool = () => store.videos.filter((v) => !v.music && !v.audio && (!store.group || (v.groups || []).includes(store.group)));
 const makeDeck = (name, selected, select) => new Deck(name, {
-  store: () => store, save, selected, select, radio: () => radioFor(name),
+  store: () => store, save, selected, select, radio: (kind) => radioFor(name, kind),
+  favorites: (v) => store.videos.filter((x) => x.fav && !x.file && !x.list && (x.music || x.kind === 'song') === (v.id === 'radio')).map((x) => x.id),
   pool: () => {
     if (name !== 'music') return store.cycle ? pool() : [];
     const v = byId(store.music); return v && v.audio ? store.videos.filter((x) => x.audio) : []; // your own songs play one after another
   },
   changed: (_d, quiet) => (quiet ? push() : configure()),
-  playing: (d) => { if (d === audible()) applyEq(); push(); },
+  playing: (d) => { if (d === audible()) { applyEq(); showName(d); } watchStill(d); push(); },
   gaveUp: (d, text) => {
     if (d.name === 'music') { stopMusic(); musicError = text; }
     else if (d.name === 'main') { store.on = false; save(); closePapers(); }
@@ -104,7 +108,8 @@ function describe(d, on) {
   let s = d.status;
   if (on && s.kind === 'playing' && isPaused(d)) s = { kind: 'paused', why: userPaused ? 'user' : locked ? 'locked' : covered && !(d === musicDeck && store.musicInGames) ? 'covered' : 'saver' };
   if (d.notice) s = { ...s, text: d.notice };
-  return { current: v && v.id, status: s, canNext: on && d.canAdvance(), link: linkOf(d),
+  const saved = v && (v.radio ? d.now && byId(d.now.id) : v);
+  return { current: v && v.id, fav: !!(saved && saved.fav), status: s, canNext: on && d.canAdvance(), link: linkOf(d),
     now: v && v.list && !v.radio && d.now ? { ...d.now, n: v.items.indexOf(d.now.id) + 1, of: v.items.length } : d.now };
 }
 const displayList = () => { const p = screen.getPrimaryDisplay().id; return screen.getAllDisplays().sort((a, b) => (b.id === p) - (a.id === p)); };
@@ -112,20 +117,22 @@ function snapshot() {
   const displays = displayList();
   if (target !== 'main' && (store.display !== 'each' || !displays.some((d) => String(d.id) === target))) target = 'main';
   return { ...store, ...describe(viewDeck(), store.on), target, media: `http://localhost:${port}/${media.key}`,
-    version: app.getVersion(), installed: INSTALLED, update: updater ? updater.state : { kind: 'idle' }, wall: ((v) => v && v.radio ? { id: 'radio', title: v.title, list: v.list, radio: true } : null)(viewDeck().video), musicNow: { ...describe(musicDeck, store.musicOn), error: musicError, video: ((v) => v && { id: v.id, title: v.title, list: v.list, cover: v.cover, file: v.file, audio: v.audio, radio: v.radio, thumb: v.thumb })(musicDeck.video) },
-    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
+    version: app.getVersion(), installed: INSTALLED, update: updater ? updater.state : { kind: 'idle' }, wall: ((v) => v && v.radio ? { id: v.id, title: v.title, list: v.list, radio: true } : null)(viewDeck().video), musicNow: { ...describe(musicDeck, store.musicOn), error: musicError, video: ((v) => v && { id: v.id, title: v.title, list: v.list, cover: v.cover, file: v.file, audio: v.audio, radio: v.radio, thumb: v.thumb })(musicDeck.video) },
+    genres: Object.entries(GENRES).map(([k, [n]]) => [k, n]), scenes: Object.entries(SCENES).map(([k, [n]]) => [k, n]), holidays: HOLIDAYS.map(([k, n]) => [k, n]), holidayNow: holidayOn(new Date()), quietNow, saver, onBatteryNow, sleep: sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) : 0, weather, ruleNow, openNow, themes: Theme.THEMES, deadKeys,
     browsing: !!browse, pick, signedIn, signin, eqFailed, url: browse ? browse.webContents.getURL() : '', clip,
     videos: store.videos.map(({ items, ...x }) => ({ ...x, count: items ? items.length : 0 })), userPaused,
     displays: displays.map((d, i) => ({ id: d.id, main: i === 0, name: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} x ${Math.round(d.size.height * d.scaleFactor)})` })) };
 }
 function push() {
-  if (ui && !ui.isDestroyed()) ui.webContents.send('state', snapshot());
+  const s = [ui, mini].some((w) => w && !w.isDestroyed()) ? snapshot() : null;
+  for (const w of [ui, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', s);
   if (tray) tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Backdrop', click: showUi },
     { label: userPaused ? 'Resume' : 'Pause', enabled: store.on || store.musicOn, click: actions.pause },
     { label: 'Next', enabled: skippable().canAdvance(), click: () => skippable().advance() },
     { label: 'Sound', type: 'checkbox', checked: store.sound, click: () => actions.set('sound', !store.sound) },
     { label: 'Random song', click: () => actions.random() },
+    { label: 'Random wallpaper', click: () => actions.randomScene() },
     { label: 'Stop music', enabled: store.musicOn, click: () => { stopMusic(); push(); } },
     { label: 'Turn wallpaper off', enabled: store.on, click: turnOff },
     { type: 'separator' },
@@ -146,14 +153,14 @@ function inset(displayId) {
 }
 
 function configure() {
-  const heard = audible(), volume = (d) => (d === heard && store.sound && !browse ? Math.round(store.volume * sleepDim) : 0);
+  const heard = audible(), volume = (d) => (d === heard && store.sound && !browse ? Math.round(store.volume * sleepDim * (quietNow ? store.quiet.level / 100 : 1)) : 0);
   const accent = Theme.colors(store.theme).go;
   const tell = (p, more) => {
     const c = p.win.isDestroyed() ? null : p.deck.config('/' + media.key); if (!c) return;
     const leads = windowOf(p.deck) === p;
     p.win.webContents.send('config', { ...c, loop: c.loop || !leads, volume: leads ? volume(p.deck) : 0, paused: isPaused(p.deck), ...more });
   };
-  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, clock: clockFor(p) }));
+  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p) }));
   if (musicPaper) {
     tell(musicPaper, { mini: true, fit: 'fit', accent });
     // Your own songs have no picture, so their player can stay out of sight. YouTube's has to be visible.
@@ -166,8 +173,8 @@ function configure() {
 const clockFor = (p) => store.clock.on && { corner: store.clock.corner, h24: store.clock.h24, date: store.clock.date, weather: store.clock.weather ? weather : null,
   lift: !!musicPaper && !musicPaper.hidden && store.corner === store.clock.corner && p.displayId === screen.getPrimaryDisplay().id }; // make room for the music player
 /** The page frame that makes the sound: YouTube's player, or our own page for a video file. */
-function soundFrame() {
-  const d = audible(), p = windowOf(d); if (!p || p.win.isDestroyed()) return null;
+function soundFrame(d = audible()) {
+  const p = windowOf(d); if (!p || p.win.isDestroyed()) return null;
   const main = p.win.webContents.mainFrame;
   if (d.video && d.video.file) return main;
   return main.framesInSubtree.find((f) => /^https:\/\/www\.youtube(-nocookie)?\.com\/embed\//.test(f.url)) || null;
@@ -202,6 +209,39 @@ async function vizLoop() {
     showing = !!l;
     await sleep(go ? 40 : 400);
   }
+}
+
+/* ---- the song's name, and skipping videos that are only a picture ---- */
+let namedSeq = 0;
+function showName(d) {
+  const v = d.video;
+  if (!store.songName || d.seq === namedSeq || !d.now || !d.now.title || !(d === musicDeck || v.id === 'radio' || v.list || v.kind === 'song')) return;
+  namedSeq = d.seq;
+  const taken = [store.clock.on && store.clock.corner, musicPaper && !musicPaper.hidden && store.corner];
+  const corner = ['bl', 'br', 'tl', 'tr'].find((c) => !taken.includes(c));
+  papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send('song', { title: d.now.title, corner, lift: store.viz && store.vizStyle !== 'circle' && store.vizPlace === (corner[0] === 'b' ? 'bottom' : 'top') }); });
+}
+// A tiny gray copy of the current picture, taken inside the player's page
+const PEEK = `(() => { try { const v = document.querySelector('video'); if (!v || !v.videoWidth || v.paused) return null;
+  const c = window.__backdropPeek || (window.__backdropPeek = Object.assign(document.createElement('canvas'), { width: 32, height: 18 })), g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(v, 0, 0, 32, 18); const d = g.getImageData(0, 0, 32, 18).data, o = []; for (let i = 0; i < d.length; i += 4) o.push(Math.round(0.3 * d[i] + 0.6 * d[i + 1] + 0.1 * d[i + 2])); return o; } catch { return null; } })()`;
+let stillRow = 0;
+/** Random songs only: if the picture hasn't changed at all after 10 seconds, it's an album cover, so move on. */
+async function watchStill(d) {
+  if (!store.skipStill || d === musicDeck || !d.video || d.video.id !== 'radio' || d.watched === d.seq) return;
+  const seq = d.watched = d.seq; let first = null;
+  for (let i = 0; i < 4; i++) {
+    await new Promise((ok) => setTimeout(ok, i ? 2000 : 4000));
+    if (d.seq !== seq || !store.skipStill || isPaused(d)) return;
+    const f = soundFrame(d); let now = null; try { now = f && await f.executeJavaScript(PEEK); } catch { /* the player is changing */ }
+    if (!now) return; // can't tell, so let it play
+    if (first) {
+      const off = now.map((x, k) => Math.abs(x - first[k]));
+      if (Math.max(...off) > 12 || off.reduce((a, b) => a + b, 0) / off.length > 1.2) { stillRow = 0; return; } // it moves
+    } else first = now;
+  }
+  if (d.seq !== seq || ++stillRow > 8) return;
+  store.stills = [d.now.id, ...store.stills].slice(0, 800); save(); d.advance();
 }
 
 function closePapers() {
@@ -294,15 +334,16 @@ function partOfDay(at = new Date()) {
 }
 /** Switches once when day or night begins. Anything you pick by hand after that stays until the next switch. */
 function schedule(force) {
-  const s = store.sched; if (!s.on || ruleNow) return;
+  const s = store.sched; if (!s.on || ruleNow || store.holiday.applied) return;
   const part = partOfDay(); if (part === s.applied && !force) return;
   s.applied = part; save();
   if (!store.on && !force) return;
   usePick(s[part + 'Pick']);
 }
-/** Shows a wallpaper ('v:id') or starts a group ('g:id'). */
+/** Shows a wallpaper ('v:id'), starts a group ('g:id') or random wallpapers of a theme ('s:theme'). */
 function usePick(pick) {
   const [kind, id] = String(pick).split(/:(.*)/);
+  if (kind === 's' && RULES.scene(id)) { store.scene = id; radioFor('main', 'scene').tune(id); target = 'main'; playWallpaper('scene'); return true; }
   if (kind === 'v' && byId(id)) { target = 'main'; playWallpaper(id); return true; }
   if (kind === 'g' && store.groups.some((g) => g.id === id)) {
     store.group = id; store.cycle = true; save();
@@ -322,14 +363,37 @@ function appRules() {
   const name = hit ? hit.exe : '';
   if (name === ruleNow) { if (!name && store.before) goBack(); return; }
   if (hit) {
-    if (!store.before) store.before = { current: store.current, group: store.group, cycle: store.cycle };
+    if (!store.before) store.before = here();
     ruleNow = name; usePick(hit.pick); push();
   } else { ruleNow = ''; goBack(); }
 }
-function goBack() {
-  const b = store.before; store.before = null; ruleNow = '';
-  if (b) { store.group = store.groups.some((g) => g.id === b.group) ? b.group : null; store.cycle = b.cycle; save(); if (store.on && (b.current === 'radio' || byId(b.current))) { target = 'main'; playWallpaper(b.current); } }
-  push();
+const here = () => ({ current: store.current, group: store.group, cycle: store.cycle, scene: store.scene, radio: store.radio });
+function returnTo(b) {
+  store.group = store.groups.some((g) => g.id === b.group) ? b.group : null; store.cycle = b.cycle; store.scene = b.scene || 'any'; store.radio = b.radio || 'any'; save();
+  if (!store.on || !(isRandom(b.current) || byId(b.current))) return;
+  if (isRandom(b.current)) radioFor('main', b.current).tune(store[b.current]);
+  target = 'main'; playWallpaper(b.current);
+}
+function goBack() { const b = store.before; store.before = null; ruleNow = ''; if (b) returnTo(b); push(); }
+
+/* ---- holidays ---- */
+/** Switches once when a holiday starts and goes back when it ends. Your own pick in between stays. */
+function holidays(force) {
+  const h = store.holiday, now = h.on ? holidayOn(new Date()) : '';
+  if (ruleNow || h.applied === now) return;
+  if (now && h.picks[now]) {
+    if (!store.on && !force) return;
+    if (!h.before) h.before = here();
+    h.applied = now; save(); usePick(h.picks[now]); push();
+  } else if (h.applied) { const b = h.before; h.applied = ''; h.before = null; save(); if (b) returnTo(b); push(); }
+}
+
+/* ---- quiet hours ---- */
+let quietNow = false;
+function quietHours() {
+  const q = store.quiet, d = new Date(), n = d.getHours() * 60 + d.getMinutes(), a = minutes(q.from), b = minutes(q.to);
+  const now = q.on && (a < b ? n >= a && n < b : n >= a || n < b);
+  if (now !== quietNow) { quietNow = now; configure(); }
 }
 const openApps = () => { try { return WIN ? desktop.apps() : globalThis.testApps || []; } catch { return []; } };
 
@@ -394,14 +458,14 @@ function bindKeys() {
 
 let ticks = 0;
 function tick() {
-  schedule(); watchLoad(); watchSleep(); getWeather(); if (++ticks % 3 === 0) appRules();
+  holidays(); schedule(); quietHours(); watchLoad(); watchSleep(); getWeather(); if (++ticks % 3 === 0) appRules();
   // Explorer restarted (or Windows rebuilt the desktop): put things back.
   const gone = (p) => p.win.isDestroyed() || (WIN && !desktop.alive(p.parent));
   if (store.on && papers.some(gone)) return openPapers();
   if (store.musicOn && musicPaper && gone(musicPaper)) return openMusic();
   if (!papers.length && !musicPaper) return;
   if (store.every) new Set(papers.map((p) => p.deck)).forEach((d) => {
-    if (d.status.kind === 'playing' && !isPaused(d) && !(d.video && d.video.radio) && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
+    if (d.status.kind === 'playing' && !isPaused(d) && !(d.video && d.video.id === 'radio') && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
   });
   if (!WIN) return;
   const c = store.pauseWhen === 'never' ? null : desktop.cover();
@@ -477,7 +541,7 @@ function closeBrowse() {
 }
 
 function playWallpaper(id) {
-  const v = id === 'radio' ? radioFor('main') : byId(id); if (!v) return; if (v.audio) return playMusic(v);
+  const v = isRandom(id) ? radioFor('main', id) : byId(id); if (!v) return; if (v.audio) return playMusic(v);
   v.music = false; mainDeck.notice = '';
   if (target !== 'main') store.screens[target] = v.id;
   const d = viewDeck();
@@ -486,7 +550,7 @@ function playWallpaper(id) {
   if (papers.length) { assignDecks(); configure(); } else openPapers();
 }
 const thumbs = () => path.join(app.getPath('userData'), 'thumbs');
-const paint = () => { if (ui && !ui.isDestroyed()) ui.setBackgroundColor(Theme.colors(store.theme).bg); };
+const paint = () => { for (const w of [ui, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(Theme.colors(store.theme).bg); };
 const loginItem = () => { if (WIN && app.isPackaged) app.setLoginItemSettings({ openAtLogin: store.startup, path: process.execPath, args: ['--hidden'] }); };
 
 /* ---- updates ---- */
@@ -531,6 +595,7 @@ const actions = {
   },
   play(id) {
     if (ruleNow && target === 'main') { ruleSkipped = ruleNow.toLowerCase(); ruleNow = ''; store.before = null; } // your own choice wins
+    store.holiday.before = null;
     playWallpaper(id);
   },
   playMusic(id) { const v = id === 'radio' ? radioFor('music') : byId(id); if (v) playMusic(v); },
@@ -543,10 +608,36 @@ const actions = {
     if (store.musicOn) stopMusic();
     musicError = ''; store.sound = true; target = 'main'; actions.play('radio');
   },
+  randomScene(theme) {
+    if (theme !== undefined && RULES.scene(theme)) store.scene = theme;
+    radioFor('main', 'scene').tune(store.scene); target = 'main'; actions.play('scene');
+  },
+  /** Marks a favorite: 'main' or 'music' for what's playing there, or a saved id. A random pick gets saved first. */
+  fav(which) {
+    const d = which === 'music' ? musicDeck : which === 'main' ? viewDeck() : null;
+    if (d && d.video && d.video.radio && d.now && !byId(d.now.id)) actions.keepSong(which === 'music');
+    const v = d ? d.video && (d.video.radio ? d.now && byId(d.now.id) : d.video) : byId(which); if (!v) return;
+    if (v.fav) delete v.fav; else v.fav = true;
+    save(); configure();
+  },
+  quiet(change) {
+    const q = { ...store.quiet, ...Object.fromEntries(Object.entries(change || {}).filter(([k]) => ['on', 'from', 'to', 'level'].includes(k))) };
+    if (q.from === q.to) return { error: 'Start and end need to be different times.' };
+    if (!isQuiet(q)) return;
+    store.quiet = q; save(); quietHours(); configure();
+  },
+  holiday(change) {
+    const h = store.holiday;
+    if (typeof (change || {}).on === 'boolean') h.on = change.on;
+    if (change.id && Object.hasOwn(h.picks, change.id) && PICK(change.pick)) { h.picks[change.id] = change.pick; if (h.applied === change.id) { if (change.pick) h.applied = ''; else { const b = h.before; h.applied = ''; h.before = null; if (b) returnTo(b); } } }
+    save(); holidays(true);
+  },
+  hideMini() { if (mini && !mini.isDestroyed()) mini.hide(); },
+  openMain() { actions.hideMini(); showUi(); },
   /** Keeps the random song that's playing now. */
   keepSong(asMusic) {
     const d = asMusic ? musicDeck : mainDeck, n = d.now; if (!n || !d.video || !d.video.radio) return;
-    if (!byId(n.id)) store.videos.unshift({ id: n.id, list: null, title: n.title || '', start: 0, end: 0, vertical: false, music: !!asMusic, groups: !asMusic && store.group ? [store.group] : [] });
+    if (!byId(n.id)) store.videos.unshift({ id: n.id, list: null, title: n.title || '', start: 0, end: 0, vertical: false, music: !!asMusic, kind: d.video.id === 'radio' ? 'song' : 'scene', groups: !asMusic && store.group ? [store.group] : [] });
     save(); configure();
   },
   async addMusic() {
@@ -589,6 +680,7 @@ const actions = {
     const r = await dialog.showSaveDialog(ui, { title: 'Save a backup', defaultPath: path.join(app.getPath('documents'), 'Backdrop backup.json'), filters: [{ name: 'Backdrop backup', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return;
     const { seenVersion, before, ...data } = store;
+    data.holiday = { ...data.holiday, applied: '', before: null };
     try { fs.writeFileSync(r.filePath, JSON.stringify({ app: 'Backdrop', format: 1, saved: new Date().toISOString(), data }, null, 2)); } catch { return { error: "Couldn't save there. Try another folder." }; }
     return { done: 'Backup saved.' };
   },
@@ -660,6 +752,7 @@ const actions = {
     Menu.buildFromTemplate([
       ...(v.audio ? [] : each.length > 1 ? each.map((d, i) => ({ label: `Set as wallpaper on screen ${i + 1}`, click: run(() => { target = i ? String(d.id) : 'main'; actions.play(id); }) })) : [{ label: 'Set as wallpaper', click: run(() => actions.play(id)) }]),
       { label: 'Play as music', click: run(() => playMusic(v)) },
+      { label: 'Favorite', type: 'checkbox', checked: !!v.fav, click: run(() => actions.fav(id)) },
       { type: 'separator' },
       { label: 'Groups', submenu: [
         ...store.groups.map((g) => ({ label: g.name.replace(/&/g, '&&'), type: 'checkbox', checked: (v.groups || []).includes(g.id), click: run(() => actions.toggleGroup(id, g.id)) })),
@@ -751,13 +844,33 @@ const actions = {
     if (key === 'pauseWhen') tick();
   },
 };
+const MINI = new Set(['state', 'pause', 'next', 'musicNext', 'random', 'randomScene', 'fav', 'on', 'hideMini', 'openMain']); // all the small panel may do
 ipcMain.handle('ui', async (e, name, ...args) => {
-  if (!ui || e.sender !== ui.webContents || !Object.hasOwn(actions, name)) return;
+  const from = (w) => w && !w.isDestroyed() && e.sender === w.webContents;
+  if (!Object.hasOwn(actions, name) || !(from(ui) || (from(mini) && (MINI.has(name) || (name === 'set' && ['sound', 'volume'].includes(args[0])))))) return;
   const r = await actions[name](...args);
   push();
   return { ...(r || {}), state: snapshot() };
 });
 
+/* ---- the small panel by the clock ---- */
+let miniShut = 0;
+function toggleMini() {
+  if (mini && !mini.isDestroyed() && mini.isVisible()) return mini.hide();
+  if (Date.now() - miniShut < 250) return; // this click is the one that just closed it
+  if (!mini || mini.isDestroyed()) {
+    mini = new BrowserWindow({ width: 340, height: 236, show: false, frame: false, resizable: false, skipTaskbar: true, alwaysOnTop: true, title: 'Backdrop controls', backgroundColor: Theme.colors(store.theme).bg,
+      webPreferences: { preload: path.join(__dirname, 'ui-preload.js'), sandbox: true } });
+    mini.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    mini.on('blur', () => { miniShut = Date.now(); mini.hide(); });
+    mini.on('close', (e) => { if (!quitting) { e.preventDefault(); mini.hide(); } });
+    mini.loadFile(path.join(__dirname, 'mini.html'));
+  }
+  const t = tray.getBounds(), [w, h] = mini.getSize(), a = (t.width ? screen.getDisplayNearestPoint({ x: t.x, y: t.y }) : screen.getPrimaryDisplay()).workArea;
+  const x = t.width ? Math.round(t.x + t.width / 2 - w / 2) : a.x + a.width, y = t.width && t.y < a.y + a.height / 2 ? a.y + 8 : a.y + a.height - h - 8;
+  mini.setPosition(Math.max(a.x + 8, Math.min(x, a.x + a.width - w - 8)), y);
+  mini.show(); mini.focus();
+}
 /** Right-click menu for text: Cut, Copy, Paste. */
 function textMenu(wc) {
   wc.on('context-menu', (_e, p) => {
@@ -812,7 +925,7 @@ else {
     port = await media.serve({ page: fs.readFileSync(path.join(__dirname, 'wallpaper.html')), find: (id) => (byId(id) || {}).file, thumbs: thumbs() });
     await openSession();
     tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
-    tray.setToolTip('Backdrop'); tray.on('click', showUi);
+    tray.setToolTip('Backdrop'); tray.on('click', toggleMini); if (!app.isPackaged) globalThis.testTray = tray; tray.on('double-click', () => actions.openMain());
     if (!process.argv.includes('--hidden')) showUi();
     if (store.startup) loginItem(); // the app may have moved since it was turned on
     bindKeys();

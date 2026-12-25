@@ -24,7 +24,7 @@ class Deck {
   constructor(name, ctx) { this.name = name; this.ctx = ctx; this.reset(); }
   reset() { this.queue = []; this.pos = 0; this.seq = 0; this.resolving = null; this.now = null; this.fails = 0; this.played = 0; this.status = { kind: 'idle' }; }
   get store() { return this.ctx.store(); }
-  get video() { const id = this.ctx.selected(); if (id === 'radio') return this.ctx.radio(); return this.store.videos.find((v) => v.id === id) || null; }
+  get video() { const id = this.ctx.selected(); if (id === 'radio' || id === 'scene') return this.ctx.radio(id); return this.store.videos.find((v) => v.id === id) || null; }
   others() { const v = this.video; return this.ctx.pool().filter((x) => x !== v); }
   canAdvance() { const v = this.video; return !!v && (!!v.radio || (!!v.list && this.queue.length > 1) || this.others().length > 0); }
 
@@ -36,7 +36,7 @@ class Deck {
   /** Playlists are looked up fresh each time, so new videos show up. */
   begin(v) {
     this.ctx.select(v.id); this.ctx.save(); this.resolving = null; this.now = null;
-    if (v.radio && v.items) { this.queue = [v.pick()]; this.show(0); }
+    if (v.radio && v.items) { this.queue = [v.pick(this.ctx.favorites(v), this.store.stills)]; this.show(0); }
     else if (v.list) { this.resolving = v.list; this.queue = []; this.seq = ++lastSeq; this.status = { kind: 'loading' }; }
     else { this.queue = [v.id]; this.show(0); }
   }
@@ -49,7 +49,8 @@ class Deck {
     if (this.pos + 1 < this.queue.length) this.show(this.pos + 1);
     else if (rest.length) {
       const pool = this.ctx.pool(), i = pool.indexOf(v);
-      this.begin(this.store.shuffle ? rest[Math.floor(Math.random() * rest.length)] : pool[(i + 1) % pool.length]);
+      const lot = rest.concat(rest.filter((x) => x.fav), rest.filter((x) => x.fav)); // favorites get three tickets
+      this.begin(this.store.shuffle ? lot[Math.floor(Math.random() * lot.length)] : pool[(i + 1) % pool.length]);
     } else if (v.list) this.fill(v, null);
     else this.show(0);
     this.ctx.changed(this);
@@ -70,7 +71,7 @@ class Deck {
     return {
       seq: this.seq, id: this.now && this.now.id, resolve: this.resolving, src: v.file ? `${media}/f/${v.id}` : null, ar: v.ar || 0, vertical: !!v.vertical,
       label: v.audio ? v.title : '', start: v.list ? 0 : v.start || 0, end: v.list ? 0 : v.end || 0,
-      loop: !this.canAdvance() || (this.name !== 'music' && !v.radio && this.store.every > 0),
+      loop: !this.canAdvance() || (this.name !== 'music' && v.id !== 'radio' && this.store.every > 0),
     };
   }
   /** News from the player window. */

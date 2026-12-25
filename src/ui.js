@@ -17,7 +17,7 @@ function render(s) {
   if (s.browsing !== !$('bar2').hidden) { // the same search box moves between the main screen and the search bar
     $('bar2').hidden = !s.browsing; $('add').hidden = s.browsing; $('nav').hidden = s.browsing; showTab();
     if (s.browsing) $('slot').append($('find')); else $('add').after($('find'));
-    $('acct').hidden = s.browsing;
+    $('find').hidden = !s.browsing;
   }
   const p = s.pick;
   $('picked').textContent = s.signin === 'refused' ? "Google blocked signing in here. Close search and use \"Open in my browser\" instead."
@@ -26,7 +26,7 @@ function render(s) {
   $('picked').title = $('picked').textContent;
   $('url').value = s.url; $('url').title = s.url;
   $('linkrow').hidden = !s.link; $('nowlink').value = s.link; $('nowlink').title = s.link;
-  if (s.clip) { $('link').value = s.clip; $('msg').textContent = ''; $('add').querySelector('button').focus(); }
+  if (s.clip) { $('link').value = s.clip; $('msg').textContent = ''; boxMode(); $('go').focus(); }
   $('who').textContent = s.signedIn ? 'Signed in. Your own playlists work here too.' : 'For your own playlists: sign in here, or open YouTube Music in your browser and copy the playlist link.';
   $('signin').hidden = $('music').hidden = s.signedIn; $('library').hidden = $('signout').hidden = !s.signedIn;
   $('useSong').hidden = !p || !p.video; $('useList').hidden = !p || !p.list; $('useMusic').hidden = !p;
@@ -34,14 +34,15 @@ function render(s) {
   const v = s.videos.find((x) => x.id === s.current) || s.wall; // wall = random songs
   $('title').textContent = v ? (v.radio && s.now && s.now.title) || nameOf(v) : 'No wallpaper yet';
   const st = s.status;
-  $('status').textContent = v ? st.text || (st.kind === 'paused' ? WHY[st.why] : TEXT[st.kind]) : 'Paste a YouTube link above, or add a video file, to start.';
+  $('status').textContent = v ? st.text || (st.kind === 'paused' ? WHY[st.why] : TEXT[st.kind]) : 'Paste a YouTube link above, or try a random wallpaper below.';
   $('status').className = st.kind === 'error' ? 'bad' : '';
   const pic = v && (v.list && s.now && s.now.id ? thumb(s.now.id) : pict(v));
   $('shot').hidden = !pic; if (pic && $('shot').dataset.id !== pic) { $('shot').dataset.id = pic; $('shot').src = pic; }
   $('track').hidden = !(v && v.list && s.now); if (s.now && s.now.of) $('track').textContent = `${s.now.n} of ${s.now.of}${s.now.title ? ': ' + s.now.title : ''}`;
   if (v && v.radio) $('track').textContent = nameOf(v);
   const kept = !!(s.now && s.videos.some((x) => x.id === s.now.id));
-  $('keep').hidden = !(v && v.radio && s.on && s.now); $('keep').disabled = kept; $('keep').textContent = kept ? 'Kept' : 'Keep this song';
+  $('keep').hidden = !(v && v.radio && s.on && s.now); $('keep').disabled = kept; $('keep').textContent = kept ? 'Kept' : v && v.id === 'scene' ? 'Keep this one' : 'Keep this song';
+  $('fav').hidden = !v || (!!v.radio && !(s.on && s.now)); $('fav').setAttribute('aria-pressed', s.fav);
   $('next').hidden = !s.canNext;
   $('ctl').hidden = !v;
   $('pause').hidden = !s.on; $('pause').textContent = s.userPaused ? 'Resume' : 'Pause';
@@ -49,11 +50,11 @@ function render(s) {
   $('trim').hidden = !v || !!v.list;
   setVal($('start'), v && v.start ? clock(v.start) : ''); setVal($('end'), v && v.end ? clock(v.end) : '');
   $('end').placeholder = v && v.duration ? clock(v.duration) : 'End';
-  setVal($('volume'), s.volume); $('vol').textContent = s.volume + '%'; $('volwrap').classList.toggle('off', !s.sound); $('every').value = s.every;
+  setVal($('volume'), s.volume); $('vol').textContent = s.quietNow ? 'Quiet' : s.volume + '%'; $('vol').title = s.quietNow ? 'Quiet hours are on (Sound tab)' : ''; $('volwrap').classList.toggle('off', !s.sound); $('every').value = s.every;
   if (!$('bands').contains(document.activeElement) || !document.activeElement.matches(':active')) drawEq(s.eq);
   $('eqmsg').textContent = s.eqFailed ? "The equalizer couldn't connect to this video, so it's playing with normal sound." : s.eq.on && !s.sound ? 'Turn on Play sound to hear this.' : '';
   drawMusic(s); drawSettings(s); drawLook(s);
-  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate']) $(k).checked = s[k];
+  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'songName']) $(k).checked = s[k];
   const opts = [['all', 'Every screen'], ...(s.displays.length > 1 ? [['each', 'A different video on each']] : []), ...s.displays.map((d) => [String(d.id), d.name])];
   $('display').replaceChildren(...opts.map(([a, b]) => new Option(b, a)));
   $('display').value = opts.some((o) => o[0] === s.display) ? s.display : 'all';
@@ -71,9 +72,13 @@ function render(s) {
     { text: '+ New group', run: () => askGroup(null) },
     ...(group && !onlyMusic ? [{ text: `Delete "${group.name}"`, quiet: true, run: () => call('deleteGroup', group.id) }] : []),
   ]);
-  const list = onlyMusic ? music : s.videos.filter((x) => !x.music && (!group || (x.groups || []).includes(group.id)));
+  const inGroup = onlyMusic ? music : s.videos.filter((x) => !x.music && (!group || (x.groups || []).includes(group.id)));
+  const look4 = $('libq').value.trim().toLowerCase(), list = inGroup.filter((x) => !look4 || nameOf(x).toLowerCase().includes(look4));
+  if (s.sort === 'name') list.sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' }));
+  if (s.sort === 'fav') list.sort((a, b) => !!b.fav - !!a.fav);
+  $('libtools').hidden = inGroup.length < 6 && !look4 && s.sort === 'new'; $('sort').value = s.sort;
   const live = onlyMusic ? s.musicOn && s.music : s.on && s.current;
-  const key = JSON.stringify([list.map((x) => [x.id, x.title, x.count, x.thumb, x.cover]), live, onlyMusic]);
+  const key = JSON.stringify([list.map((x) => [x.id, x.title, x.count, x.thumb, x.cover, x.fav]), live, onlyMusic]);
   if (key !== gridKey) {
     gridKey = key;
     $('grid').replaceChildren(...list.map((x) => {
@@ -83,13 +88,14 @@ function render(s) {
       b.className = 'card'; i.alt = ''; t.textContent = nameOf(x); b.append(i, t); b.onclick = () => call(onlyMusic ? 'playMusic' : 'play', x.id);
       d.className = 'more'; d.textContent = 'Options'; d.setAttribute('aria-label', 'Options for ' + t.textContent); d.onclick = () => call('cardMenu', x.id);
       li.oncontextmenu = (e) => { e.preventDefault(); call('cardMenu', x.id); };
-      li.append(b, d);
+      const h = document.createElement('button'); h.className = 'heart small'; h.textContent = '\u2665'; h.setAttribute('aria-pressed', !!x.fav); h.setAttribute('aria-label', 'Favorite: ' + t.textContent); h.onclick = () => call('fav', x.id);
+      li.append(b, d, h);
       if (x.list || x.file) { const g = document.createElement('span'); g.className = 'tag'; g.textContent = x.audio ? 'Song' : x.file ? 'File' : x.count ? `Playlist, ${x.count}` : 'Playlist'; li.append(g); }
       return li;
     }));
   }
   $('none').hidden = list.length > 0;
-  $('none').textContent = group ? `Nothing in "${group.name}" yet. Click Options on any wallpaper to add it, or add a new one while this group is open.` : 'Videos, playlists and files you add are kept here, so you can switch or cycle between them.';
+  $('none').textContent = look4 ? `Nothing here matches "${$('libq').value.trim()}".` : group ? `Nothing in "${group.name}" yet. Click Options on any wallpaper to add it, or add a new one while this group is open.` : 'Videos, playlists and files you add are kept here, so you can switch or cycle between them.';
   makeThumbs();
 }
 
@@ -116,6 +122,10 @@ function drawMusic(s) {
   $('mstatus').className = m.error ? 'err' : '';
   $('mnext').hidden = !m.canNext; $('mstop').hidden = !s.musicOn; $('mstart').hidden = s.musicOn || !v;
   $('corner').value = s.corner;
+  $('vizStyle').value = s.vizStyle; $('vizPlace').value = s.vizPlace; $('vizwhere').hidden = ['circle', 'glow'].includes(s.vizStyle);
+  if (!$('scene').length) $('scene').append(new Option('Every theme', 'any'), ...s.scenes.map(([k, n]) => new Option(n, k)));
+  $('scene').value = s.scene;
+  const q = s.quiet; $('quieton').checked = q.on; setVal($('quietfrom'), q.from); setVal($('quietto'), q.to); $('quietlevel').value = q.level;
   $('vizmsg').textContent = s.viz && !s.sound ? 'Turn on Play sound to see them move.' : '';
 }
 
@@ -152,7 +162,7 @@ addEventListener('keydown', async (e) => {
   const r = await call('setKey', name, k); $('keymsg').textContent = r.error || '';
 }, true);
 
-const nameOfPick = (s, p) => { const [k, id] = p.split(/:(.*)/); const x = (k === 'g' ? s.groups : s.videos).find((y) => y.id === id); return x ? (k === 'g' ? `Group "${x.name}"` : nameOf(x)) : 'Nothing chosen'; };
+const nameOfPick = (s, p) => { const [k, id] = p.split(/:(.*)/); if (k === 's') return 'Random: ' + (id === 'any' ? 'every theme' : (s.scenes.find((y) => y[0] === id) || [])[1]); const x = (k === 'g' ? s.groups : s.videos).find((y) => y.id === id); return x ? (k === 'g' ? `Group "${x.name}"` : nameOf(x)) : 'Nothing chosen'; };
 let paintedFor = '';
 function paint(theme) {
   const key = JSON.stringify(theme); if (key === paintedFor) return; paintedFor = key;
@@ -169,7 +179,7 @@ function drawLook(s) {
   const c = s.clock; $('clockon').checked = c.on; $('clockcorner').value = c.corner; $('clockdate').checked = c.date; $('clock24').checked = c.h24; $('clockweather').checked = c.weather; $('unit').value = c.unit;
   $('placebox').hidden = !c.weather; $('placenow').textContent = c.place ? c.place.name + (s.weather ? `: ${s.weather.t}\u00b0 ${s.weather.sky}` : c.on ? ': getting the weather...' : '') : 'No city chosen yet.';
   const v = s.videos.find((x) => x.id === s.current), l = (v && v.look) || { bright: 100, blur: 0, color: 100 };
-  $('look').hidden = !v; if (!$('look').contains(document.activeElement) || !document.activeElement.matches(':active')) { $('lb').value = l.bright; $('lf').value = l.blur; $('lc').value = l.color; }
+  $('look').hidden = !v; $('tune').hidden = !v; if (!$('look').contains(document.activeElement) || !document.activeElement.matches(':active')) { $('lb').value = l.bright; $('lf').value = l.blur; $('lc').value = l.color; }
   $('lbo').textContent = $('lb').value + '%'; $('lfo').textContent = +$('lf').value ? $('lf').value : 'Off'; $('lco').textContent = $('lc').value + '%';
   $('onBattery').value = s.onBattery; $('whenBusy').value = s.whenBusy;
   $('saverstate').textContent = { play: 'Running at full quality.', light: 'Using a lighter picture right now.', pause: 'Wallpaper paused to save power.' }[s.saver] + (s.onBatteryNow ? ' You\'re on battery.' : '');
@@ -197,14 +207,17 @@ function drawSettings(s) {
   if (!s.deadKeys.length && /marked/.test($('keymsg').textContent)) $('keymsg').textContent = '';
   $('schedon').checked = s.sched.on; setVal($('day'), s.sched.day); setVal($('night'), s.sched.night);
   const walls = s.videos.filter((x) => !x.music && !x.audio), key = JSON.stringify([walls.map((x) => [x.id, x.title]), s.groups]);
-  for (const k of ['dayPick', 'nightPick', 'rulepick']) {
+  if (!$('holidays').children.length) for (const [id, n] of s.holidays) { const l = document.createElement('label'), x = document.createElement('select'); x.id = 'hol-' + id; x.onchange = () => call('holiday', { id, pick: x.value }); l.append(n, x); $('holidays').append(l); }
+  $('holion').checked = s.holiday.on;
+  for (const [id, n] of s.holidays) $('hol-' + id).parentElement.firstChild.textContent = n + (s.holiday.applied === id ? ' (showing now)' : '');
+  for (const k of ['dayPick', 'nightPick', 'rulepick', ...s.holidays.map((h) => 'hol-' + h[0])]) {
     const was = $(k).value;
     if ($(k).dataset.key !== key) {
       $(k).dataset.key = key;
       const part = (label, o) => { const g = document.createElement('optgroup'); g.label = label; g.append(...o); return g; };
-      $(k).replaceChildren(new Option(k === 'rulepick' ? 'Choose...' : 'No change', ''), ...(s.groups.length ? [part('Groups', s.groups.map((g) => new Option(g.name, 'g:' + g.id)))] : []), ...(walls.length ? [part('Wallpapers', walls.map((x) => new Option(nameOf(x), 'v:' + x.id)))] : []));
+      $(k).replaceChildren(new Option(k === 'rulepick' ? 'Choose...' : 'No change', ''), part('Random', [['any', 'every theme'], ...s.scenes].map(([x, n]) => new Option('Random: ' + n, 's:' + x))), ...(s.groups.length ? [part('Groups', s.groups.map((g) => new Option(g.name, 'g:' + g.id)))] : []), ...(walls.length ? [part('Wallpapers', walls.map((x) => new Option(nameOf(x), 'v:' + x.id)))] : []));
     }
-    $(k).value = k === 'rulepick' ? was : s.sched[k];
+    $(k).value = k === 'rulepick' ? was : k.startsWith('hol-') ? s.holiday.picks[k.slice(4)] : s.sched[k];
   }
 }
 
@@ -261,19 +274,32 @@ $('eqon').onchange = () => setEq({ ...state.eq, on: $('eqon').checked });
 $('preset').onchange = () => { const p = $('preset').value; setEq({ on: true, preset: p, bands: PRESETS[p] ? PRESETS[p][1] : state.eq.bands }); };
 $('eqreset').onclick = () => setEq({ on: state.eq.on, preset: 'flat', bands: PRESETS.flat[1] });
 
+/** The top box takes a link or search words. Its button says which one it's about to do. */
+const isLink = (t) => /^https?:\/\//i.test(t) || /^([\w-]+\.)+[a-z]{2,}\/\S+$/i.test(t);
+function boxMode() { const l = isLink($('link').value.trim()); $('go').textContent = l ? 'Set as wallpaper' : 'Search'; $('goMusic').hidden = !l; }
 $('add').onsubmit = async (e) => {
-  e.preventDefault(); $('msg').textContent = ''; $('go').disabled = true;
-  try { const r = await call('add', $('link').value); if (r.error) $('msg').textContent = r.error; else $('link').value = ''; }
-  finally { $('go').disabled = false; }
+  e.preventDefault(); $('msg').textContent = ''; const text = $('link').value.trim(); $('go').disabled = true;
+  try {
+    if (!text) { $('msg').textContent = 'Paste a link or type something to search for.'; return $('link').focus(); }
+    if (!isLink(text)) { $('q').value = text; $('site').value = $('site2').value; $('link').value = ''; await call('browse', text, $('site').value); return; }
+    const r = await call('add', text); if (r.error) $('msg').textContent = r.error; else $('link').value = '';
+  } finally { $('go').disabled = false; boxMode(); }
 };
-$('link').oninput = () => { $('msg').textContent = ''; };
+$('link').oninput = () => { $('msg').textContent = ''; boxMode(); };
+$('more').onclick = () => { const open = $('extra1').hidden; $('extra1').hidden = !open; $('more').setAttribute('aria-expanded', open); $('more').textContent = open ? 'Less' : 'More'; };
+$('libq').oninput = () => render(state);
+$('fav').onclick = () => call('fav', 'main');
+$('randomScene').onclick = () => call('randomScene', $('scene').value); $('scene').onchange = () => call('set', 'scene', $('scene').value);
+const quiet = async (c) => { const r = await call('quiet', c); $('quietmsg').textContent = r.error || ''; };
+$('quieton').onchange = () => quiet({ on: $('quieton').checked }); $('quietfrom').onchange = () => quiet({ from: $('quietfrom').value }); $('quietto').onchange = () => quiet({ to: $('quietto').value }); $('quietlevel').onchange = () => quiet({ level: Number($('quietlevel').value) });
+$('holion').onchange = () => call('holiday', { on: $('holion').checked });
 $('pause').onclick = () => call('pause');
 $('off').onclick = () => call(state.on ? 'off' : 'on');
 const trim = async () => { if (!state.current) return; const r = await call('trim', state.current, $('start').value, $('end').value); $('trimmsg').textContent = r.error || ''; };
 $('start').onchange = trim; $('end').onchange = trim;
 $('volume').oninput = () => call('set', 'volume', Number($('volume').value));
-for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'randomAs']) $(k).onchange = () => call('set', k, $(k).value);
-for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate']) $(k).onchange = () => call('set', k, $(k).checked);
+for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
+for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
 $('next').onclick = () => call('next');
 $('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };
@@ -283,7 +309,7 @@ const said = (b, t) => { const o = b.dataset.t || (b.dataset.t = b.textContent);
 for (const [k, box] of [['pasteLink', 'link'], ['pasteQ', 'q']]) $(k).onclick = async () => {
   const { text } = await call('paste');
   if (!text) return said($(k), 'Empty');
-  $(box).value = text; $('msg').textContent = ''; $(box).focus();
+  $(box).value = text; $('msg').textContent = ''; boxMode(); $(box).focus();
 };
 $('copyLink').onclick = async () => { const t = $('link').value.trim(); if (t) await call('copyText', t); said($('copyLink'), t ? 'Copied' : 'Empty'); };
 $('done').onclick = () => call('closeBrowse');
@@ -295,7 +321,7 @@ const use = async (only, as) => {
 $('useMusic').onclick = () => use(state.pick && state.pick.list ? undefined : 'video', 'music');
 $('goMusic').onclick = async () => {
   $('msg').textContent = ''; $('goMusic').disabled = true;
-  try { const r = await call('add', $('link').value, undefined, undefined, 'music'); if (r.error) $('msg').textContent = r.error; else { $('link').value = ''; showTab('soundp'); } } finally { $('goMusic').disabled = false; }
+  try { const r = await call('add', $('link').value, undefined, undefined, 'music'); if (r.error) $('msg').textContent = r.error; else { $('link').value = ''; boxMode(); showTab('soundp'); } } finally { $('goMusic').disabled = false; }
 };
 const random = async (g) => { await call('random', g); showTab(state.randomAs === 'music' ? 'soundp' : 'walls'); };
 $('random').onclick = () => random(); $('random2').onclick = () => random($('genre').value); $('genre').onchange = () => call('set', 'radio', $('genre').value);

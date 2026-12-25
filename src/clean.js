@@ -2,7 +2,7 @@
 // Checks saved data piece by piece, so a damaged settings file or a backup from elsewhere can't break the app.
 const path = require('path');
 const { parseTime } = require('./links');
-const { GENRES } = require('./radio');
+const { GENRES, SCENES, HOLIDAYS } = require('./radio');
 const EQ = require('./eq'), media = require('./media'), Theme = require('./theme');
 const bool = (x) => typeof x === 'boolean', num = (a, b) => (x) => Number.isFinite(x) && x >= a && x <= b, one = (...o) => (x) => o.includes(x);
 const text = (n) => (x) => typeof x === 'string' && x.length <= n, clock = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
@@ -12,9 +12,11 @@ const CORNERS = one('br', 'bl', 'tr', 'tl');
 const RULES = {
   volume: num(0, 100), sound: bool, eq: EQ.valid, cycle: bool, aboveBar: bool, shuffle: bool, viz: bool, musicInGames: bool, keysOn: bool, autoUpdate: bool, startup: bool,
   corner: CORNERS, every: one(0, 5, 15, 30, 60), fit: one('fill', 'fit'), display: text(40), pauseWhen: one('fullscreen', 'maximized', 'never'),
-  radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
+  radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), scene: one('any', ...Object.keys(SCENES)), skipStill: bool, songName: bool,
+  vizStyle: one('bars', 'wave', 'circle', 'glow'), vizPlace: one('bottom', 'middle', 'top'), sort: one('new', 'name', 'fav'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
 };
-const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x);
+const PICK = (x) => x === '' || /^[vg]:[\w-]{1,80}$/.test(x) || (typeof x === 'string' && x.startsWith('s:') && RULES.scene(x.slice(2)));
+const isQuiet = (q) => !!q && bool(q.on) && clock(q.from) && clock(q.to) && q.from !== q.to && one(0, 10, 25, 50)(q.level);
 const isLook = (l) => !!l && num(30, 130)(l.bright) && num(0, 24)(l.blur) && num(0, 200)(l.color);
 const isPlace = (p) => !!p && text(80)(p.name) && num(-90, 90)(p.lat) && num(-180, 180)(p.lon);
 const isRule = (r) => !!r && typeof r.exe === 'string' && /^[^\\/:*?"<>|]{1,80}\.exe$/i.test(r.exe) && PICK(r.pick);
@@ -34,6 +36,7 @@ function cleanVideo(v) {
   } else if (/^[\w-]{11}$/.test(v.id)) o.list = null;
   else return null;
   if (num(0, 1e7)(v.duration)) o.duration = v.duration;
+  if (v.fav === true) o.fav = true; if (one('song', 'scene')(v.kind)) o.kind = v.kind;
   if (isLook(v.look)) o.look = { bright: v.look.bright, blur: v.look.blur, color: v.look.color };
   o.groups = Array.isArray(v.groups) ? v.groups.filter((g) => /^g\w{1,20}$/.test(g)) : [];
   return o;
@@ -45,7 +48,7 @@ function clean(raw, defaults) {
   s.videos = (Array.isArray(raw.videos) ? raw.videos : []).map(cleanVideo).filter((v) => v && !seen.has(v.id) && seen.add(v.id));
   s.groups = (Array.isArray(raw.groups) ? raw.groups : []).filter((g) => g && /^g\w{1,20}$/.test(g.id) && text(24)(g.name)).map((g) => ({ id: g.id, name: g.name }));
   s.group = s.groups.some((g) => g.id === raw.group) ? raw.group : null;
-  const known = (id) => id === 'radio' || seen.has(id); // 'radio' = random songs
+  const known = (id) => id === 'radio' || id === 'scene' || seen.has(id); // random songs, random wallpapers
   s.current = known(raw.current) ? raw.current : null; s.on = raw.on === true && !!s.current;
   s.music = known(raw.music) ? raw.music : null; s.musicOn = raw.musicOn === true && !!s.music;
   for (const [k, id] of Object.entries(raw.screens || {})) if (/^\d{1,20}$/.test(k) && seen.has(id)) s.screens[k] = id;
@@ -57,8 +60,13 @@ function clean(raw, defaults) {
   if (CORNERS(w.corner)) s.clock.corner = w.corner; if (one('f', 'c')(w.unit)) s.clock.unit = w.unit;
   if (isPlace(w.place)) s.clock.place = { name: w.place.name, lat: w.place.lat, lon: w.place.lon };
   s.rules = (Array.isArray(raw.rules) ? raw.rules : []).filter(isRule).slice(0, 40).map((r) => ({ exe: r.exe, pick: r.pick }));
-  const b = raw.before; if (b && known(b.current)) s.before = { current: b.current, group: s.groups.some((g) => g.id === b.group) ? b.group : null, cycle: b.cycle === true };
+  s.stills = (Array.isArray(raw.stills) ? raw.stills : []).filter((x) => /^[\w-]{11}$/.test(x)).slice(0, 800);
+  if (isQuiet(raw.quiet)) s.quiet = { on: raw.quiet.on, from: raw.quiet.from, to: raw.quiet.to, level: raw.quiet.level };
+  const place = (b) => (b && known(b.current) ? { current: b.current, group: s.groups.some((g) => g.id === b.group) ? b.group : null, cycle: b.cycle === true, scene: RULES.scene(b.scene) ? b.scene : 'any', radio: RULES.radio(b.radio) ? b.radio : 'any' } : null);
+  s.before = place(raw.before);
+  const h = raw.holiday || {}; s.holiday.on = h.on === true; s.holiday.before = place(h.before);
+  for (const [id] of HOLIDAYS) { if (h.picks && typeof h.picks[id] === 'string' && PICK(h.picks[id])) s.holiday.picks[id] = h.picks[id]; if (h.applied === id) s.holiday.applied = id; }
   if (text(20)(raw.seenVersion)) s.seenVersion = raw.seenVersion;
   return s;
 }
-module.exports = { clean, RULES, PICK, isLook, isPlace, isRule, isKey, CORNERS, clock, parseTime };
+module.exports = { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, CORNERS, clock, parseTime };
