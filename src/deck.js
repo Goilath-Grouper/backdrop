@@ -42,6 +42,8 @@ class Deck {
   }
   /** The player window is new: load the same video again in it. */
   reload() { if (this.now) { this.seq = ++lastSeq; this.status = { kind: 'loading' }; } else if (!this.resolving && this.video) this.begin(this.video); }
+  /** Plays another upload of the same song in this one's place. Nothing saved is changed. */
+  swap(id) { this.queue[this.pos] = id; this.show(this.pos); this.now.swapped = true; this.ctx.changed(this); }
   advance() {
     const v = this.video; if (!v || this.resolving) return;
     if (v.radio) { v.next(); this.begin(v); return this.ctx.changed(this); }
@@ -71,7 +73,7 @@ class Deck {
     return {
       seq: this.seq, id: this.now && this.now.id, resolve: this.resolving, src: v.file ? `${media}/f/${v.id}` : null, ar: v.ar || 0, vertical: !!v.vertical,
       label: v.audio ? v.title : '', from: this.from, // from = where a moved player picks up again
-      start: v.list ? 0 : v.start || 0, end: v.list ? 0 : v.end || 0,
+      start: v.list || (this.now && this.now.swapped) ? 0 : v.start || 0, end: v.list || (this.now && this.now.swapped) ? 0 : v.end || 0,
       loop: !this.canAdvance() || (this.name !== 'music' && v.id !== 'radio' && this.store.every > 0),
     };
   }
@@ -97,8 +99,8 @@ class Deck {
     if (type === 'offline') { this.status = { kind: 'error', text: "Can't reach YouTube. Retrying until you're back online." }; return this.ctx.changed(this, true); }
     if (type === 'error') return this.failed(ERRORS[data.code] || `YouTube reported error ${data.code}.`);
     if (type === 'playing' && this.now) {
-      this.status = { kind: 'playing' }; this.fails = 0; this.from = 0; this.now.title = data.title || v.title || '';
-      if (!v.list) {
+      this.status = { kind: 'playing' }; this.fails = 0; this.from = 0; this.now.title = data.title || v.title || ''; this.now.by = data.author || ''; this.now.secs = data.duration || 0;
+      if (!v.list && !this.now.swapped) {
         const was = v.title + '|' + v.duration;
         if (data.title && !v.title) v.title = data.title;
         if (data.duration) v.duration = data.duration;

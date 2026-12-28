@@ -55,7 +55,7 @@ function render(s) {
   $('eqmsg').textContent = s.eqFailed ? "The equalizer couldn't connect to this video, so it's playing with normal sound." : s.eq.on && !s.sound ? 'Turn on Play sound to hear this.' : '';
   drawMusic(s); drawSettings(s); drawLook(s); drawTv(s); drawPod(s);
   $('popwall').hidden = !(s.on && v && s.now && v.id !== 'scene' && v.kind !== 'scene') || s.musicOn;
-  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'songName']) $(k).checked = s[k];
+  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'videoFirst', 'songName']) $(k).checked = s[k];
   const opts = [['all', 'Every screen'], ...(s.displays.length > 1 ? [['each', 'A different video on each']] : []), ...s.displays.map((d) => [String(d.id), d.name])];
   $('display').replaceChildren(...opts.map(([a, b]) => new Option(b, a)));
   $('display').value = opts.some((o) => o[0] === s.display) ? s.display : 'all';
@@ -417,7 +417,7 @@ const trim = async () => { if (!state.current) return; const r = await call('tri
 $('start').onchange = trim; $('end').onchange = trim;
 $('volume').oninput = () => call('set', 'volume', Number($('volume').value));
 for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
-for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
+for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
 $('next').onclick = () => call('next');
 $('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };

@@ -1,1 +1,2 @@
-Real antenna channels in the TV tab. Plug an antenna and an HDHomeRun tuner box into your router, and Backdrop lists every channel it picks up. They pop out like the other channels.
+New: Backdrop tries for a video version of each song. If one is only a still picture, it looks for the official video or a lyric video (you can turn this off).
+Fixed: the wallpaper could disappear after a while as the music kept playing.

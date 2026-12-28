@@ -9,6 +9,7 @@ module.exports = {
     if (!parent) throw new Error("Couldn't find the Windows desktop layer.");
     return parent;
   },
+  health: (win) => Number(native.health(hwnd(win))),
   place: (win, parent, rect) => native.place(hwnd(win), parent, ...box(rect)),
   alive: native.alive, cover: native.cover, apps: native.apps, restorePicture: native.restore,
 };

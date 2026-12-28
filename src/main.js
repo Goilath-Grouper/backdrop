@@ -8,6 +8,7 @@ const media = require('./media');
 const os = require('os');
 const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
 const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast'), Antenna = require('./antenna');
+const Versions = require('./versions');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -28,7 +29,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   groups: [], group: null, // group = the one being shown and cycled through
   sched: { on: false, day: '07:00', night: '19:00', dayPick: '', nightPick: '', applied: '' },
   autoUpdate: true, seenVersion: '',
-  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
+  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, videoFirst: true, songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
   theme: { name: 'red', base: '#7d0f19', accent: '#f4c550' },
   clock: { on: false, corner: 'tr', h24: false, date: true, weather: false, unit: 'f', place: null },
   lyrics: { ...Lyrics.DEFAULT }, shifts: {}, // shifts: seconds the words were moved, for each song
@@ -79,7 +80,7 @@ const makeDeck = (name, selected, select) => new Deck(name, {
     const v = byId(store.music); return v && v.audio ? store.videos.filter((x) => x.audio) : []; // your own songs play one after another
   },
   changed: (_d, quiet) => (quiet ? push() : configure()),
-  playing: (d) => { if (d === audible()) { applyEq(); showName(d); } watchStill(d); lyricsNow(); push(); },
+  playing: (d) => { if (d === audible()) { applyEq(); showName(d); } if (!preferVideo(d)) watchStill(d); lyricsNow(); push(); },
   gaveUp: (d, text) => {
     if (d.name === 'music') { stopMusic(); musicError = text; }
     else if (d.name === 'main') { store.on = false; save(); closePapers(); }
@@ -291,13 +292,40 @@ const PEEK = `(() => { try { const v = document.querySelector('video'); if (!v |
   const c = window.__backdropPeek || (window.__backdropPeek = Object.assign(document.createElement('canvas'), { width: 32, height: 18 })), g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(v, 0, 0, 32, 18); const d = g.getImageData(0, 0, 32, 18).data, o = []; for (let i = 0; i < d.length; i += 4) o.push(Math.round(0.3 * d[i] + 0.6 * d[i + 1] + 0.1 * d[i + 2])); return o; } catch { return null; } })()`;
 let stillRow = 0;
-/** Random songs only: if the picture hasn't changed at all after 10 seconds, it's an album cover, so move on. */
+/* ---- looking for a version that moves ---- */
+const found = new Map(); // still video -> its moving version, or '' if there's none
+const wantsVideo = (d) => store.videoFirst && d !== musicDeck && !!d.now && !d.now.swapped && !!d.video && !d.video.file && d.video.id !== 'scene';
+async function movingVersion(now) {
+  if (!found.has(now.id)) {
+    const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(Versions.query(now.title, now.by));
+    const res = await ses.fetch(url, { headers: { 'Accept-Language': 'en-US,en' }, signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    found.set(now.id, Versions.best(now, Versions.results(await res.text()), store.stills) || '');
+    if (found.size > 500) found.delete(found.keys().next().value);
+  }
+  return found.get(now.id) || null;
+}
+/** Switches to the moving version if there is one. Says whether it did. */
+async function useVideo(d) {
+  const seq = d.seq; let id = null; try { id = await movingVersion({ ...d.now }); } catch { /* offline: keep what's playing */ }
+  if (!id || d.seq !== seq || !wantsVideo(d) || isPaused(d)) return false;
+  d.swap(id); return true;
+}
+/** Uploads YouTube labels as audio are swapped right away, without waiting to look at the picture. */
+function preferVideo(d) {
+  if (!wantsVideo(d) || !Versions.audioOnly(d.now.title, d.now.by) || found.get(d.now.id) === '') return false;
+  const seq = d.seq;
+  useVideo(d).then((done) => { if (!done && d.seq === seq) watchStill(d); });
+  return true;
+}
+/** If the picture hasn't changed at all after 10 seconds it's an album cover: find a video of the song, or for random songs move on. */
 async function watchStill(d) {
-  if (!store.skipStill || d === musicDeck || !d.video || d.video.id !== 'radio' || d.watched === d.seq) return;
+  const random = () => store.skipStill && !!d.video && d.video.id === 'radio';
+  if (d === musicDeck || !(random() || wantsVideo(d)) || d.watched === d.seq) return;
   const seq = d.watched = d.seq; let first = null;
   for (let i = 0; i < 4; i++) {
     await new Promise((ok) => setTimeout(ok, i ? 2000 : 4000));
-    if (d.seq !== seq || !store.skipStill || isPaused(d)) return;
+    if (d.seq !== seq || !(random() || wantsVideo(d)) || isPaused(d)) return;
     const f = soundFrame(d); let now = null; try { now = f && await f.executeJavaScript(PEEK); } catch { /* the player is changing */ }
     if (!now) return; // can't tell, so let it play
     if (first) {
@@ -305,7 +333,8 @@ async function watchStill(d) {
       if (Math.max(...off) > 12 || off.reduce((a, b) => a + b, 0) / off.length > 1.2) { stillRow = 0; return; } // it moves
     } else first = now;
   }
-  if (d.seq !== seq || ++stillRow > 8) return;
+  if (d.seq !== seq || (wantsVideo(d) && await useVideo(d))) return;
+  if (d.seq !== seq || !random() || ++stillRow > 8) return;
   store.stills = [d.now.id, ...store.stills].slice(0, 800); save(); d.advance();
 }
 
@@ -324,7 +353,7 @@ function desktopWindow(rect, title, crashed) {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.on('render-process-gone', () => setTimeout(crashed, 1500));
+  win.webContents.on('render-process-gone', (_e, d) => { note(`${title} stopped (${d.reason}).`); setTimeout(crashed, 1500); });
   return win;
 }
 function settle(p, rect) { // may throw if Windows has no desktop layer
@@ -701,6 +730,21 @@ function bindKeys() {
   }
 }
 
+/** Keeps a short record of wallpaper trouble, to find the cause if it keeps happening. */
+function note(text) {
+  const file = path.join(app.getPath('userData'), 'wallpaper-log.txt');
+  try { if (fs.existsSync(file) && fs.statSync(file).size > 100e3) fs.rmSync(file); fs.appendFileSync(file, `${new Date().toLocaleString()}  ${text}\n`); } catch { /* only a record */ }
+}
+/** Windows can cover or drop the wallpaper while it keeps playing. Put it back without restarting the video. */
+let healedAt = 0;
+function heal() {
+  const list = [...papers, ...(musicPaper && !musicPaper.pop ? [musicPaper] : [])].filter((p) => !p.hidden && !p.win.isDestroyed());
+  if (Date.now() - healedAt < 5000) return;
+  const why = list.map((p) => desktop.health(p.win)).find(Boolean); if (!why) return;
+  healedAt = Date.now();
+  note(`Put the wallpaper back (reason ${why}).`);
+  for (const p of list) { try { settle(p, p === musicPaper ? musicRect() : screen.getAllDisplays().find((d) => d.id === p.displayId).bounds); } catch (e) { note(e.message); } } // music last, so it stays on top
+}
 let ticks = 0;
 function tick() {
   holidays(); schedule(); quietHours(); watchLoad(); watchSleep(); getWeather(); if (++ticks % 3 === 0) appRules();
@@ -713,6 +757,7 @@ function tick() {
     if (d.status.kind === 'playing' && !isPaused(d) && !(d.video && d.video.id === 'radio') && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
   });
   if (!WIN) return;
+  heal();
   const c = store.pauseWhen === 'never' ? null : desktop.cover();
   const hide = c === 'fullscreen' || (c === 'maximized' && store.pauseWhen === 'maximized');
   if (hide !== covered) { covered = hide; configure(); }

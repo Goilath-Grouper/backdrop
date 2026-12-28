@@ -15,13 +15,13 @@ API(DECL)
 
 typedef struct { HWND parent, icons, picture; } Layer;
 
-static Layer find_layer(void) {
+static Layer find_layer(int ask) {
   Layer l = {0};
   HWND progman = FindWindowW(L"Progman", NULL);
   if (!progman) return l;
   DWORD_PTR res;
   // Undocumented but long-standing: asks Explorer to create the layer behind the icons.
-  SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &res);
+  if (ask) SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &res);
   HWND icons = FindWindowExW(progman, NULL, L"SHELLDLL_DefView", NULL);
   if (icons && (GetWindowLongPtrW(progman, GWL_EXSTYLE) & 0x00200000)) { // WS_EX_NOREDIRECTIONBITMAP
     // Windows 11 24H2 and later: icons and picture both live inside Progman
@@ -55,8 +55,9 @@ static void args(napi_env env, napi_callback_info info, int handles, int64_t *h,
 static napi_value Attach(napi_env env, napi_callback_info info) {
   int64_t hv[1] = {0}; int32_t r[4] = {0}; args(env, info, 1, hv, r);
   HWND h = (HWND)(intptr_t)hv[0];
-  Layer l = find_layer();
+  Layer l = find_layer(1);
   if (l.parent) {
+    if (!l.icons && !IsWindowVisible(l.parent)) ShowWindow(l.parent, SW_SHOWNA);
     if (l.icons) {
       SetWindowLongPtrW(h, GWL_STYLE, (GetWindowLongPtrW(h, GWL_STYLE) & ~(LONG_PTR)WS_POPUP) | WS_CHILD);
       SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_LAYERED);
@@ -82,6 +83,27 @@ static napi_value Place(napi_env env, napi_callback_info info) {
 static napi_value Alive(napi_env env, napi_callback_info info) {
   int64_t hv[1] = {0}; args(env, info, 1, hv, NULL);
   napi_value out; p_napi_get_boolean(env, !!IsWindow((HWND)(intptr_t)hv[0]), &out); return out;
+}
+// health(hwnd) -> 0 if it can still be seen on the desktop, else why not:
+// 1 it's no longer in the desktop layer, 2 it's been hidden, 3 the desktop picture or the icons are in the wrong place around it
+static napi_value Health(napi_env env, napi_callback_info info) {
+  int64_t hv[1] = {0}; args(env, info, 1, hv, NULL);
+  HWND h = (HWND)(intptr_t)hv[0];
+  Layer l = find_layer(0);
+  int why = 0;
+  if (!FindWindowW(L"Progman", NULL)) why = 0; // Explorer is restarting; wait for it
+  else if (!l.parent || GetAncestor(h, GA_PARENT) != l.parent) why = 1;
+  else if (!IsWindowVisible(h)) why = 2;
+  else if (l.icons) {
+    int under_icons = 0;
+    for (HWND a = h; (a = GetWindow(a, GW_HWNDPREV));) {
+      wchar_t cls[64] = L""; GetClassNameW(a, cls, 64);
+      if (a == l.icons) under_icons = 1;
+      else if (!wcscmp(cls, L"WorkerW") && IsWindowVisible(a)) why = 3;
+    }
+    if (!under_icons) why = 3;
+  }
+  napi_value out; p_napi_create_int64(env, why, &out); return out;
 }
 // cover() -> 'fullscreen' | 'maximized' | null for whatever app is in front
 static napi_value Cover(napi_env env, napi_callback_info info) {
@@ -131,7 +153,7 @@ __declspec(dllexport) napi_value napi_register_module_v1(napi_env env, napi_valu
   HMODULE host = GetModuleHandleW(NULL);
 #define LOAD(n) if (!(p_##n = (__typeof__(p_##n))(void *)GetProcAddress(host, #n))) return exports;
   API(LOAD)
-  struct { const char *n; napi_callback f; } fs[] = { {"attach", Attach}, {"place", Place}, {"alive", Alive}, {"cover", Cover}, {"restore", Restore}, {"apps", Apps} };
-  for (int i = 0; i < 6; i++) { napi_value f; p_napi_create_function(env, fs[i].n, NAPI_AUTO_LENGTH, fs[i].f, NULL, &f); p_napi_set_named_property(env, exports, fs[i].n, f); }
+  struct { const char *n; napi_callback f; } fs[] = { {"attach", Attach}, {"place", Place}, {"alive", Alive}, {"cover", Cover}, {"restore", Restore}, {"apps", Apps}, {"health", Health} };
+  for (int i = 0; i < 7; i++) { napi_value f; p_napi_create_function(env, fs[i].n, NAPI_AUTO_LENGTH, fs[i].f, NULL, &f); p_napi_set_named_property(env, exports, fs[i].n, f); }
   return exports;
 }
