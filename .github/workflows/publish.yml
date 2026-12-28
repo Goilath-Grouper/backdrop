@@ -1,7 +1,11 @@
 name: Publish update
 
-# Runs only when someone clicks "Run workflow" on the Actions tab.
+# Runs by itself when a change to package.json (where the version number is) lands on main,
+# and can still be started with "Run workflow" on the Actions tab.
 on:
+  push:
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
     inputs:
       test_only:
@@ -25,6 +29,7 @@ jobs:
           node-version: 24
 
       - name: Check that this version is new
+        id: version
         if: ${{ !inputs.test_only }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,26 +38,34 @@ jobs:
           old=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version" || echo 0.0.0)
           echo "Posted now: $old. In the code: $new."
           if ! node -e "process.exit(require('./src/updater').newer('$new','$old') ? 0 : 1)"; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "Version $new is already posted, so there is nothing to publish."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::Version $new is already posted, so there is nothing to publish."
             exit 1
           fi
 
       - name: Install build tools
+        if: steps.version.outputs.skip != 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 nsis
           npm ci --no-audit --no-fund
 
       - name: Test
+        if: steps.version.outputs.skip != 'true'
         run: npm test
 
       - name: Build the installer
+        if: steps.version.outputs.skip != 'true'
         run: |
           bash build.sh
           ls -l Backdrop-Setup.exe latest.json
 
       - name: Publish
-        if: ${{ !inputs.test_only }}
+        if: ${{ !inputs.test_only && steps.version.outputs.skip != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
