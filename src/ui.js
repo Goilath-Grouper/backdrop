@@ -43,7 +43,7 @@ function render(s) {
   const kept = !!(s.now && s.videos.some((x) => x.id === s.now.id));
   $('keep').hidden = !(v && v.radio && s.on && s.now); $('keep').disabled = kept; $('keep').textContent = kept ? 'Kept' : v && v.id === 'scene' ? 'Keep this one' : 'Keep this song';
   $('fav').hidden = !v || (!!v.radio && !(s.on && s.now)); $('fav').setAttribute('aria-pressed', s.fav);
-  $('next').hidden = !s.canNext;
+  $('next').hidden = !s.canNext; $('prev').hidden = !s.canPrev;
   $('ctl').hidden = !v;
   $('pause').hidden = !s.on; $('pause').textContent = s.userPaused ? 'Resume' : 'Pause';
   $('off').textContent = s.on ? 'Turn off' : 'Turn on'; $('pause').hidden = !s.on;
@@ -228,7 +228,7 @@ function drawMusic(s) {
   $('mstatus').textContent = m.error || (s.musicOn ? m.status.text || (m.status.kind === 'paused' ? WHY[m.status.why] : m.status.kind === 'playing' ? (!s.sound ? 'Playing, but sound is off' : s.podOn ? 'Quiet while the podcast plays' : s.tvNow && !s.tvNow.muted ? 'Quiet while the TV has sound' : 'Playing') : 'Loading...') : v ? 'Stopped' : 'Paste a link or search above, then click Play as music.');
   $('mstatus').className = m.error ? 'err' : '';
   $('mpop').hidden = !s.musicOn; $('mpop').textContent = s.musicPop ? 'Put back on the desktop' : 'Pop out'; $('corner').disabled = s.musicOn && s.musicPop;
-  $('mnext').hidden = !m.canNext; $('mstop').hidden = !s.musicOn; $('mstart').hidden = s.musicOn || !v;
+  $('mnext').hidden = !m.canNext; $('mprev').hidden = !m.canPrev; $('mstop').hidden = !s.musicOn; $('mstart').hidden = s.musicOn || !v;
   $('corner').value = s.corner;
   $('vizStyle').value = s.vizStyle; $('vizPlace').value = s.vizPlace; $('vizwhere').hidden = ['circle', 'glow'].includes(s.vizStyle);
   if (!$('scene').length) $('scene').append(new Option('Every theme', 'any'), ...s.scenes.map(([k, n]) => new Option(n, k)));
@@ -237,7 +237,7 @@ function drawMusic(s) {
   $('vizmsg').textContent = s.viz && !s.sound ? 'Turn on Play sound to see them move.' : '';
 }
 
-const KEYS = [['pause', 'Pause or resume'], ['next', 'Next song or video'], ['random', 'Random song'], ['mute', 'Sound on or off'], ['louder', 'Volume up'], ['quieter', 'Volume down']];
+const KEYS = [['pause', 'Pause or resume'], ['next', 'Next song or video'], ['prev', 'Previous song or video'], ['random', 'Random song'], ['mute', 'Sound on or off'], ['louder', 'Volume up'], ['quieter', 'Volume down']];
 const keyText = (k) => (k ? k.replace('Control', 'Ctrl').replace('Super', 'Win').split('+').join(' + ') : 'None');
 let catching = null;
 for (const [k, label] of KEYS) {
@@ -419,7 +419,7 @@ $('volume').oninput = () => call('set', 'volume', Number($('volume').value));
 for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
 for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
-$('next').onclick = () => call('next');
+$('next').onclick = () => call('next'); $('prev').onclick = () => call('prev');
 $('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };
 for (const [k, n] of [['signin', 'signIn'], ['music', 'openMusic'], ['openNow', 'openLink'], ['library', 'library'], ['signout', 'signOut']]) $(k).onclick = () => call(n);
 for (const [k, w] of [['copyUrl', 'page'], ['copyNow', 'now']]) $(k).onclick = async () => { await call('copy', w); $(k).textContent = 'Copied'; setTimeout(() => { $(k).textContent = 'Copy'; }, 1500); };
@@ -466,7 +466,7 @@ $('placeform').onsubmit = async (e) => {
 $('rulescan').onclick = () => call('apps');
 $('ruleadd').onclick = async () => { if (!$('ruleapp').value) return $('ruleapp').focus(); if (!$('rulepick').value) return $('rulepick').focus(); await call('rule', $('ruleapp').value, $('rulepick').value); $('ruleapp').value = ''; $('rulepick').value = ''; };
 for (const k of ['backup', 'restore']) $(k).onclick = async () => { $('backmsg').textContent = $('backerr').textContent = ''; const r = await call(k); if (k === 'restore' && r.done) tried.clear(); $('backmsg').textContent = r.done || ''; $('backerr').textContent = r.error || ''; };
-$('mnext').onclick = () => call('musicNext'); $('mstop').onclick = () => call('stopMusic'); $('mstart').onclick = () => call('playMusic', state.music);
+$('mnext').onclick = () => call('musicNext'); $('mprev').onclick = () => call('musicPrev'); $('mstop').onclick = () => call('stopMusic'); $('mstart').onclick = () => call('playMusic', state.music);
 $('upcheck').onclick = () => { $('upmsg').textContent = ''; call('checkUpdate'); };
 $('upnow').onclick = async () => { const r = await call('updateNow'); $('upmsg').textContent = r.error || ''; };
 $('addFiles').onclick = async () => { const r = await call('addFiles'); $('msg').textContent = r.error || ''; };

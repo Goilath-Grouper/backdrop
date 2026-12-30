@@ -39,7 +39,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   antenna: '', antFull: false, // the TV tuner's address, and whether to keep the full 1080 picture
   tvCity: '', tvMine: [], popTop: true, musicPop: false, popAt: {}, // popAt: where each pop-out window was
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
-  keysOn: true, keys: { pause: 'Control+Alt+P', next: 'Control+Alt+N', random: 'Control+Alt+R', mute: 'Control+Alt+M', louder: 'Control+Alt+PageUp', quieter: 'Control+Alt+PageDown' },
+  keysOn: true, keys: { pause: 'Control+Alt+P', next: 'Control+Alt+N', prev: 'Control+Alt+B', random: 'Control+Alt+R', mute: 'Control+Alt+M', louder: 'Control+Alt+PageUp', quieter: 'Control+Alt+PageDown' },
 };
 let store = { ...DEFAULTS }, ui = null, mini = null, tray = null, port = 0, quitting = false;
 let papers = []; // {win, displayId, parent, deck}
@@ -115,7 +115,7 @@ function describe(d, on) {
   if (on && s.kind === 'playing' && isPaused(d)) s = { kind: 'paused', why: userPaused ? 'user' : locked ? 'locked' : covered && !(d === musicDeck && store.musicInGames) ? 'covered' : 'saver' };
   if (d.notice) s = { ...s, text: d.notice };
   const saved = v && (v.radio ? d.now && byId(d.now.id) : v);
-  return { current: v && v.id, fav: !!(saved && saved.fav), status: s, canNext: on && d.canAdvance(), link: linkOf(d),
+  return { current: v && v.id, fav: !!(saved && saved.fav), status: s, canNext: on && d.canAdvance(), canPrev: on && d.canPrevious(), link: linkOf(d),
     now: v && v.list && !v.radio && d.now ? { ...d.now, n: v.items.indexOf(d.now.id) + 1, of: v.items.length } : d.now };
 }
 const displayList = () => { const p = screen.getPrimaryDisplay().id; return screen.getAllDisplays().sort((a, b) => (b.id === p) - (a.id === p)); };
@@ -136,6 +136,7 @@ function push() {
   if (tray) tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Backdrop', click: showUi },
     { label: userPaused ? 'Resume' : 'Pause', enabled: store.on || store.musicOn, click: actions.pause },
+    { label: 'Previous', enabled: backable().canPrevious(), click: () => backable().previous() },
     { label: 'Next', enabled: skippable().canAdvance(), click: () => skippable().advance() },
     { label: 'Sound', type: 'checkbox', checked: store.sound, click: () => actions.set('sound', !store.sound) },
     { label: 'Lyrics', type: 'checkbox', checked: store.lyrics.on, click: () => actions.lyrics({ on: !store.lyrics.on }) },
@@ -151,6 +152,8 @@ function push() {
 
 /** What "Next" skips when you aren't looking at the app: the music if there is some, otherwise the wallpaper. */
 const skippable = () => (store.musicOn && musicDeck.canAdvance() ? musicDeck : mainDeck);
+
+const backable = () => (store.musicOn && musicDeck.canPrevious() ? musicDeck : mainDeck);
 
 /* ---- wallpaper windows ---- */
 /** How much of a screen's edges the taskbar covers, as shares of its size. */
@@ -335,7 +338,7 @@ async function watchStill(d) {
   }
   if (d.seq !== seq || (wantsVideo(d) && await useVideo(d))) return;
   if (d.seq !== seq || !random() || ++stillRow > 8) return;
-  store.stills = [d.now.id, ...store.stills].slice(0, 800); save(); d.advance();
+  store.stills = [d.now.id, ...store.stills].slice(0, 800); save(); d.forget(); d.advance();
 }
 
 function closePapers() {
@@ -717,7 +720,7 @@ async function getWeather() {
 
 /* ---- keyboard shortcuts that work everywhere ---- */
 const KEY_ACTIONS = {
-  pause: () => actions.pause(), next: () => { if (skippable().canAdvance()) skippable().advance(); }, mute: () => actions.set('sound', !store.sound), random: () => actions.random(),
+  pause: () => actions.pause(), next: () => { if (skippable().canAdvance()) skippable().advance(); }, prev: () => { if (backable().canPrevious()) backable().previous(); }, mute: () => actions.set('sound', !store.sound), random: () => actions.random(),
   louder: () => actions.set('volume', Math.min(100, store.volume + 5)), quieter: () => actions.set('volume', Math.max(5, store.volume - 5)),
 };
 function bindKeys() {
@@ -1044,6 +1047,8 @@ const actions = {
     return { done: 'Backup restored.' + (gone ? ` ${gone} of your own files aren't on this PC at the same place, so they won't play.` : '') };
   },
   stopMusic() { stopMusic(); },
+  musicPrev() { if (store.musicOn) musicDeck.previous(); },
+  prev() { if (store.on) viewDeck().previous(); },
   musicNext() { if (store.musicOn && musicDeck.canAdvance()) musicDeck.advance(); },
   target(t) { target = String(t); },
   async addFiles() {
@@ -1191,8 +1196,8 @@ const actions = {
     if (key === 'pauseWhen') tick();
   },
 };
-const MINI = new Set(['state', 'pause', 'next', 'musicNext', 'random', 'randomScene', 'fav', 'on', 'hideMini', 'openMain']); // all the small panel may do
-const POP = new Set(['state', 'pause', 'musicNext', 'tvMute', 'popIn']);
+const MINI = new Set(['state', 'pause', 'next', 'prev', 'musicNext', 'musicPrev', 'random', 'randomScene', 'fav', 'on', 'hideMini', 'openMain']); // all the small panel may do
+const POP = new Set(['state', 'pause', 'musicNext', 'musicPrev', 'tvMute', 'popIn']);
 ipcMain.handle('ui', async (e, name, ...args) => {
   const from = (w) => w && !w.isDestroyed() && e.sender === w.webContents;
   if (!Object.hasOwn(actions, name) || !(from(ui) || (pops().some(from) && (POP.has(name) || (name === 'set' && ['popTop', 'volume'].includes(args[0])))) || (from(mini) && (MINI.has(name) || (name === 'set' && ['sound', 'volume'].includes(args[0])))))) return;

@@ -1,2 +1,1 @@
-New: Backdrop tries for a video version of each song. If one is only a still picture, it looks for the official video or a lyric video (you can turn this off).
-Fixed: the wallpaper could disappear after a while as the music kept playing.
+New: a Previous button goes back to the song or video you just had. It's in the app, the small panel, the pop-out player and the tray menu (shortcut Ctrl+Alt+B).

@@ -21,7 +21,7 @@ ERRORS[150] = ERRORS[101];
 
 class Deck {
   /** ctx: { store(), save(), selected(), select(id), pool(), changed(deck), gaveUp(deck, text), playing(deck) } */
-  constructor(name, ctx) { this.name = name; this.ctx = ctx; this.reset(); }
+  constructor(name, ctx) { this.name = name; this.ctx = ctx; this.trail = []; this.reset(); } // trail = what has played, for Previous
   reset() { this.queue = []; this.pos = 0; this.seq = 0; this.resolving = null; this.now = null; this.fails = 0; this.played = 0; this.from = 0; this.status = { kind: 'idle' }; }
   get store() { return this.ctx.store(); }
   get video() { const id = this.ctx.selected(); if (id === 'radio' || id === 'scene') return this.ctx.radio(id); return this.store.videos.find((v) => v.id === id) || null; }
@@ -43,7 +43,32 @@ class Deck {
   /** The player window is new: load the same video again in it. */
   reload() { if (this.now) { this.seq = ++lastSeq; this.status = { kind: 'loading' }; } else if (!this.resolving && this.video) this.begin(this.video); }
   /** Plays another upload of the same song in this one's place. Nothing saved is changed. */
-  swap(id) { this.queue[this.pos] = id; this.show(this.pos); this.now.swapped = true; this.ctx.changed(this); }
+  swap(id) { const orig = this.queue[this.pos]; this.forget(); this.queue[this.pos] = id; this.show(this.pos); this.now.swapped = true; this.now.orig = orig; this.ctx.changed(this); }
+  /** Keeps the current song out of Previous: it's being replaced or skipped. */
+  forget() { const t = this.trail[this.trail.length - 1]; if (t && this.now && t.id === this.now.id) this.trail.pop(); }
+  remember() {
+    const v = this.ctx.selected(), t = this.trail[this.trail.length - 1];
+    if (t && t.v === v && t.id === this.now.id) return;
+    this.trail.push({ v, id: this.now.id, orig: this.now.orig }); if (this.trail.length > 100) this.trail.shift();
+  }
+  saved(id) { return id === 'radio' || id === 'scene' || this.store.videos.some((x) => x.id === id); }
+  /** How far back the trail goes, not counting what's on now or wallpapers since removed. */
+  earlier() {
+    const t = this.trail.filter((x) => this.saved(x.v)), last = t[t.length - 1];
+    if (last && this.now && last.v === this.ctx.selected() && last.id === this.now.id) t.pop();
+    return t;
+  }
+  canPrevious() { return !!this.video && this.earlier().length > 0; }
+  previous() {
+    const t = this.earlier(), to = t[t.length - 1]; if (!this.video || !to) return;
+    this.trail = t; this.ctx.select(to.v); this.ctx.save(); this.resolving = null; this.fails = 0;
+    const v = this.video, id = to.orig || to.id;
+    if (v.list && !v.radio && v.items && v.items.includes(id)) { if (this.queue.includes(id)) this.show(this.queue.indexOf(id)); else this.fill(v, id); }
+    else { this.queue = [id]; this.show(0); }
+    if (to.orig) { this.queue[this.pos] = to.id; this.now = { id: to.id, title: '', swapped: true, orig: to.orig }; }
+    this.ctx.changed(this);
+  }
+
   advance() {
     const v = this.video; if (!v || this.resolving) return;
     if (v.radio) { v.next(); this.begin(v); return this.ctx.changed(this); }
@@ -99,7 +124,7 @@ class Deck {
     if (type === 'offline') { this.status = { kind: 'error', text: "Can't reach YouTube. Retrying until you're back online." }; return this.ctx.changed(this, true); }
     if (type === 'error') return this.failed(ERRORS[data.code] || `YouTube reported error ${data.code}.`);
     if (type === 'playing' && this.now) {
-      this.status = { kind: 'playing' }; this.fails = 0; this.from = 0; this.now.title = data.title || v.title || ''; this.now.by = data.author || ''; this.now.secs = data.duration || 0;
+      this.status = { kind: 'playing' }; this.remember(); this.fails = 0; this.from = 0; this.now.title = data.title || v.title || ''; this.now.by = data.author || ''; this.now.secs = data.duration || 0;
       if (!v.list && !this.now.swapped) {
         const was = v.title + '|' + v.duration;
         if (data.title && !v.title) v.title = data.title;

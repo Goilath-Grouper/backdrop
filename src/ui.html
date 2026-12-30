@@ -22,7 +22,7 @@
   <div id="targets" class="chips" role="group" aria-label="Screen to set up" hidden></div>
   <div id="now"><div id="screen"><img id="shot" alt="" hidden><div id="icons" aria-hidden="true"><i></i><i></i><i></i></div><div id="bar" aria-hidden="true"></div></div>
     <div id="info"><h1 id="title"></h1><p id="track"></p><p id="status" role="status"></p>
-    <div class="row" id="ctl"><button id="pause">Pause</button><button id="next">Next</button><button id="fav" class="heart" aria-pressed="false">&#9829; Favorite</button><button id="keep">Keep this song</button><button id="popwall">Pop out player</button><button id="off">Turn off</button></div></div></div>
+    <div class="row" id="ctl"><button id="pause">Pause</button><button id="prev">Previous</button><button id="next">Next</button><button id="fav" class="heart" aria-pressed="false">&#9829; Favorite</button><button id="keep">Keep this song</button><button id="popwall">Pop out player</button><button id="off">Turn off</button></div></div></div>
   <div class="row addr" id="linkrow"><label for="nowlink">Web link</label><input id="nowlink" readonly><button id="copyNow">Copy</button><button id="openNow">Open</button></div>
   <div class="row" id="scenebar"><select id="scene" aria-label="Theme for random wallpapers"></select><button id="randomScene">Random wallpaper</button><button id="addFiles">Add video files from this PC</button></div>
   <div id="libhead"><h2>Your wallpapers</h2><div class="row" id="libtools"><input id="libq" type="search" autocomplete="off" placeholder="Find in your list" aria-label="Find in your list"><select id="sort" aria-label="Sort by"><option value="new">Newest first</option><option value="name">By name</option><option value="fav">Favorites first</option></select></div></div>
@@ -80,7 +80,7 @@
 <div id="soundp" class="page" role="tabpanel" aria-labelledby="tab-soundp" hidden>
   <section class="panel" id="musicp"><h2>Separate music</h2>
     <div id="musicrow"><img id="mshot" alt="" hidden><div id="minfo"><p id="mtitle"></p><p id="mtrack"></p><p id="mstatus" role="status"></p>
-      <div class="row"><button id="mnext">Next song</button><button id="mkeep">Keep this song</button><button id="mstop">Stop music</button><button id="mstart">Play again</button><button id="mpop">Pop out</button></div></div></div>
+      <div class="row"><button id="mprev">Previous song</button><button id="mnext">Next song</button><button id="mkeep">Keep this song</button><button id="mstop">Stop music</button><button id="mstart">Play again</button><button id="mpop">Pop out</button></div></div></div>
     <div class="row two"><label>Random songs from<select id="genre"></select></label><label>Play them as<select id="randomAs"><option value="wallpaper">Wallpaper with sound</option><option value="music">Separate music</option></select></label><button id="random2" class="main">Play a random song</button><button id="addMusic">Add music files from this PC</button></div>
     <label class="check"><input type="checkbox" id="videoFirst">Try for a video version of each song</label>
     <p class="hint">If a song is only a still picture, Backdrop looks for its official video, or else a lyric video, and plays that.</p>

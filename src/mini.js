@@ -11,11 +11,12 @@ function render(s) {
   const id = v && !v.file && ((d.now && d.now.id) || (v.list ? v.cover : v.id)), src = id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : v && v.thumb > 0 ? `${s.media}/t/${v.id}?${v.thumb}` : '';
   $('pic').hidden = !src; if (src && $('pic').getAttribute('src') !== src) $('pic').src = src;
   const live = s.on || music;
-  $('pause').textContent = !live ? 'Turn on' : s.userPaused ? 'Resume' : 'Pause'; $('pause').disabled = !v; $('next').disabled = !d.canNext;
+  $('pause').textContent = !live ? 'Turn on' : s.userPaused ? 'Resume' : 'Pause'; $('pause').disabled = !v; $('next').disabled = !d.canNext; $('prev').disabled = !d.canPrev;
   $('heart').disabled = !v || !live; $('heart').setAttribute('aria-pressed', d.fav);
   $('sound').checked = s.sound; if (document.activeElement !== $('volume')) $('volume').value = s.volume;
 }
 $('pause').onclick = () => call(state.on || state.musicOn ? 'pause' : 'on');
+$('prev').onclick = () => call(state.musicOn ? 'musicPrev' : 'prev');
 $('next').onclick = () => call(state.musicOn ? 'musicNext' : 'next');
 $('song').onclick = () => call('random'); $('scene').onclick = () => call('randomScene');
 $('heart').onclick = () => call('fav', state.musicOn ? 'music' : 'main');
