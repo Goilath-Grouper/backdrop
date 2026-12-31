@@ -55,7 +55,7 @@ function render(s) {
   $('eqmsg').textContent = s.eqFailed ? "The equalizer couldn't connect to this video, so it's playing with normal sound." : s.eq.on && !s.sound ? 'Turn on Play sound to hear this.' : '';
   drawMusic(s); drawSettings(s); drawLook(s); drawTv(s); drawPod(s);
   $('popwall').hidden = !(s.on && v && s.now && v.id !== 'scene' && v.kind !== 'scene') || s.musicOn;
-  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'videoFirst', 'songName']) $(k).checked = s[k];
+  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'videoFirst', 'songName']) $(k).checked = s[k];
   const opts = [['all', 'Every screen'], ...(s.displays.length > 1 ? [['each', 'A different video on each']] : []), ...s.displays.map((d) => [String(d.id), d.name])];
   $('display').replaceChildren(...opts.map(([a, b]) => new Option(b, a)));
   $('display').value = opts.some((o) => o[0] === s.display) ? s.display : 'all';
@@ -299,8 +299,8 @@ function drawLook(s) {
   const v = s.videos.find((x) => x.id === s.current), l = (v && v.look) || { bright: 100, blur: 0, color: 100 };
   $('look').hidden = !v; $('tune').hidden = !v; if (!$('look').contains(document.activeElement) || !document.activeElement.matches(':active')) { $('lb').value = l.bright; $('lf').value = l.blur; $('lc').value = l.color; }
   $('lbo').textContent = $('lb').value + '%'; $('lfo').textContent = +$('lf').value ? $('lf').value : 'Off'; $('lco').textContent = $('lc').value + '%';
-  $('onBattery').value = s.onBattery; $('whenBusy').value = s.whenBusy;
-  $('saverstate').textContent = { play: 'Running at full quality.', light: 'Using a lighter picture right now.', pause: 'Wallpaper paused to save power.' }[s.saver] + (s.onBatteryNow ? ' You\'re on battery.' : '');
+  $('onBattery').value = s.onBattery; $('whenBusy').value = s.whenBusy; $('sharp').value = s.sharp;
+  $('saverstate').textContent = { play: 'Running normally.', light: 'Using a lighter picture right now.', pause: 'Wallpaper paused to save power.' }[s.saver] + (s.onBatteryNow ? ' You\'re on battery.' : '');
   const key = JSON.stringify([s.rules, s.ruleNow, s.videos.map((x) => x.title), s.groups]);
   if ($('rules').dataset.key !== key) {
     $('rules').dataset.key = key;
@@ -416,8 +416,8 @@ $('off').onclick = () => call(state.on ? 'off' : 'on');
 const trim = async () => { if (!state.current) return; const r = await call('trim', state.current, $('start').value, $('end').value); $('trimmsg').textContent = r.error || ''; };
 $('start').onchange = trim; $('end').onchange = trim;
 $('volume').oninput = () => call('set', 'volume', Number($('volume').value));
-for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
-for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
+for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'sharp', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
+for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
 $('next').onclick = () => call('next'); $('prev').onclick = () => call('prev');
 $('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };

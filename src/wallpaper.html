@@ -37,6 +37,8 @@ function layout() {
   const r = (W / H) / a;
   if (fill && n.l + n.t + n.r + n.b > 0 && r > 0.9 && r < 1.12) { w = Math.ceil(H * a); h = Math.ceil(H); t += ` scale(${(W + 1) / w},1)`; }
   if (cfg && cfg.light && !cfg.src) { w = Math.ceil(w / 2); h = Math.ceil(h / 2); t += ' scale(2)'; } // a smaller player makes YouTube send a lighter picture
+  // On a very sharp screen, a player the size of 1080p saves a lot of work
+  else if (cfg && cfg.cap && !cfg.src) { const k = h * devicePixelRatio / cfg.cap; if (k > 1.05) { w = Math.ceil(w / k); h = Math.ceil(h / k); t += ` scale(${k})`; } }
   for (const el of [$('box'), film]) { el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.transform = t; }
 }
 addEventListener('resize', layout);
@@ -139,7 +141,7 @@ function loadApi() {
 
 // The visualizer: four styles, all drawn from the same 48 levels (low to high)
 const bars = $('viz'), pen = bars.getContext('2d');
-let want = null, have = new Array(48).fill(0), drawing = false, placed = '';
+let want = null, have = new Array(48).fill(0), drawing = false, placed = '', drawnAt = 0;
 function placeViz() {
   const v = (cfg && cfg.viz) || { style: 'bars', place: 'bottom' }, k = v.style + v.place; if (k === placed) return v; placed = k;
   const st = bars.style, box = (t, b, h) => { st.top = t; st.bottom = b; st.height = h; };
@@ -148,12 +150,14 @@ function placeViz() {
   return v;
 }
 const loud = (a, b) => { let m = 0; for (let i = a; i < b; i++) m += have[i]; return m / (b - a); };
-function draw() {
+function draw(at) {
+  const gap = at - drawnAt; if (gap < 30) return requestAnimationFrame(draw); // about 30 times a second is smooth enough, whatever the screen can do
+  drawnAt = at; const k = Math.min(4, gap / 16.7), ease = (x) => 1 - Math.pow(1 - x, k);
   const v = placeViz(), soft = v.style === 'glow' ? 0.2 : 1, w = Math.round(bars.clientWidth * soft), h = Math.round(bars.clientHeight * soft);
   if (bars.width !== w || bars.height !== h) { bars.width = w; bars.height = h; }
   pen.clearRect(0, 0, w, h);
   let alive = false;
-  for (let i = 0; i < 48; i++) { const to = want ? want[i] / 255 : 0; have[i] += (to - have[i]) * (to > have[i] ? 0.45 : 0.14); if (have[i] > 0.004) alive = true; }
+  for (let i = 0; i < 48; i++) { const to = want ? want[i] / 255 : 0; have[i] += (to - have[i]) * (to > have[i] ? ease(0.45) : ease(0.14)); if (have[i] > 0.004) alive = true; }
   const c = (cfg && cfg.accent) || '#f4c550', pale = `color-mix(in srgb, ${c}, white 45%)`;
   if (alive) STYLES[v.style](w, h, c, pale, v.place);
   if (alive || want) requestAnimationFrame(draw); else { pen.clearRect(0, 0, w, h); drawing = false; }
@@ -214,7 +218,7 @@ function lineNow() {
 }
 function drawWords() {
   const c = cfg && cfg.lyrics, now = c ? lineNow() || (performance.now() < sampleUntil ? SAMPLE : null) : null, el = $('sheet');
-  el.className = (now ? 'on' : '') + (c && c.clear > 60 ? ' bare' : ''); if (!now) return; // keep the last words while they fade
+  const cls = (now ? 'on' : '') + (c && c.clear > 60 ? ' bare' : ''); if (el.className !== cls) el.className = cls; if (!now) return; // keep the last words while they fade
   const k = now.join('\n') + c.lines; if (k === shown) return; shown = k;
   [...el.children].forEach((p, i) => { p.textContent = i === 1 || c.lines === 'few' ? now[i] : ''; });
 }

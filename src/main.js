@@ -20,7 +20,7 @@ const ICON = path.join(__dirname, 'icon.png');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Windows would otherwise decide the wallpaper is hidden and stop drawing it.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,SpareRendererForSitePerProcess');
 if (process.env.BACKDROP_DATA) app.setPath('userData', process.env.BACKDROP_DATA);
 
 const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 50, eq: { on: false, preset: 'flat', bands: EQ.BANDS.map(() => 0) }, cycle: false, shuffle: false, every: 0, aboveBar: true, fit: 'fill', display: 'all', pauseWhen: 'fullscreen', startup: false,
@@ -29,7 +29,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   groups: [], group: null, // group = the one being shown and cycled through
   sched: { on: false, day: '07:00', night: '19:00', dayPick: '', nightPick: '', applied: '' },
   autoUpdate: true, seenVersion: '',
-  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, videoFirst: true, songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
+  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, videoFirst: true, rest: true, sharp: 'hd', songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
   theme: { name: 'red', base: '#7d0f19', accent: '#f4c550' },
   clock: { on: false, corner: 'tr', h24: false, date: true, weather: false, unit: 'f', place: null },
   lyrics: { ...Lyrics.DEFAULT }, shifts: {}, // shifts: seconds the words were moved, for each song
@@ -99,6 +99,9 @@ function deckFor(displayId) {
 const viewDeck = () => (target === 'main' ? mainDeck : deckFor(Number(target)));
 const audible = () => (store.musicOn ? musicDeck : mainDeck);
 const isPaused = (d) => userPaused || locked || (saver === 'pause' && d !== musicDeck) || (covered && !(d === musicDeck && store.musicInGames));
+const heard = (d) => d === audible() && store.sound && !browse && !talking();
+/** Nobody can see or hear this one, so it can wait. */
+const resting = (d) => store.pauseWhen !== 'never' && !heard(d) && papers.some((p) => p.deck === d) && papers.every((p) => p.deck !== d || p.asleep);
 const windowOf = (d) => (d === musicDeck ? musicPaper : papers.find((p) => p.deck === d)); // the first screen of a deck decides when it moves on
 
 const copied = async () => { try { return String(await clipboard.readText()).trim(); } catch { return ''; } };
@@ -130,10 +133,20 @@ function snapshot() {
     videos: store.videos.map(({ items, ...x }) => ({ ...x, count: items ? items.length : 0 })), userPaused,
     displays: displays.map((d, i) => ({ id: d.id, main: i === 0, name: `Screen ${i + 1} (${Math.round(d.size.width * d.scaleFactor)} x ${Math.round(d.size.height * d.scaleFactor)})` })) };
 }
+/** Windows you can't see don't need news; they catch up when they're shown. A playing podcast lives in the main window, so that one does. */
+const watching = (w) => !!w && !w.isDestroyed() && ((w.isVisible() && !w.isMinimized()) || (w === ui && podOn));
+const catchUp = (w) => { for (const on of ['show', 'restore']) w.on(on, () => { if (!w.isDestroyed()) w.webContents.send('state', snapshot()); }); };
+/** A closed window is kept for a minute in case you want it back, then its memory is given up. */
+function letGo(w, busy) {
+  let t = null; w.on('show', () => clearTimeout(t));
+  w.on('hide', () => { clearTimeout(t); t = setTimeout(() => { if (!quitting && !w.isDestroyed() && !w.isVisible() && !busy()) w.destroy(); }, Number(process.env.BACKDROP_LETGO) || 60000); });
+}
+let trayShows = '';
 function push() {
-  const all = [ui, mini, ...pops()], s = all.some((w) => w && !w.isDestroyed()) ? snapshot() : null;
-  for (const w of all) if (w && !w.isDestroyed()) w.webContents.send('state', s);
-  if (tray) tray.setContextMenu(Menu.buildFromTemplate([
+  const all = [ui, mini, ...pops()], s = all.some(watching) ? snapshot() : null;
+  for (const w of all) if (watching(w)) w.webContents.send('state', s);
+  if (!tray) return;
+  const items = [
     { label: 'Open Backdrop', click: showUi },
     { label: userPaused ? 'Resume' : 'Pause', enabled: store.on || store.musicOn, click: actions.pause },
     { label: 'Previous', enabled: backable().canPrevious(), click: () => backable().previous() },
@@ -143,11 +156,13 @@ function push() {
     { label: 'Random song', click: () => actions.random() },
     { label: 'Random wallpaper', click: () => actions.randomScene() },
     { label: 'Stop music', enabled: store.musicOn, click: () => { stopMusic(); push(); } },
-    { label: podOn ? 'Pause podcast' : 'Play podcast', visible: !!store.podLast, click: () => podTell('toggle') },
+    { label: podOn ? 'Pause podcast' : 'Play podcast', visible: !!store.podLast, click: () => { if (!ui || ui.isDestroyed()) showUi(); else podTell('toggle'); } },
     { label: 'Turn wallpaper off', enabled: store.on, click: turnOff },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
-  ]));
+  ];
+  const now = JSON.stringify(items); if (now === trayShows) return; // nothing in it changed
+  trayShows = now; tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
 /** What "Next" skips when you aren't looking at the app: the music if there is some, otherwise the wallpaper. */
@@ -164,18 +179,19 @@ function inset(displayId) {
   return { l: share(w.x - b.x, b.width), t: share(w.y - b.y, b.height), r: share(b.x + b.width - w.x - w.width, b.width), b: share(b.y + b.height - w.y - w.height, b.height) };
 }
 
+let podUsed = false; // a podcast is loaded in the main window
 let podOn = false; // a podcast is playing
 const talking = () => podOn || !!(tv && !tv.muted); // the TV or a podcast has the sound
 const softer = () => sleepDim * (quietNow ? store.quiet.level / 100 : 1);
 function configure() {
-  const heard = audible(), volume = (d) => (d === heard && store.sound && !browse && !talking() ? Math.round(store.volume * softer()) : 0);
+  const main = audible(), volume = (d) => (d === main && store.sound && !browse && !talking() ? Math.round(store.volume * softer()) : 0);
   const accent = Theme.colors(store.theme).go;
   const tell = (p, more) => {
     const c = p.win.isDestroyed() ? null : p.deck.config('/' + media.key); if (!c) return;
     const leads = windowOf(p.deck) === p;
-    p.win.webContents.send('config', { ...c, loop: c.loop || !leads, volume: leads ? volume(p.deck) : 0, paused: isPaused(p.deck), beat: leads && p.deck === heard && !!(words && words.lines), ...more });
+    p.win.webContents.send('config', { ...c, loop: c.loop || !leads, volume: leads ? volume(p.deck) : 0, paused: isPaused(p.deck) || resting(p.deck), beat: leads && p.deck === main && !!(words && words.lines), ...more });
   };
-  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p), lyrics: lyricsStyle(p) }));
+  papers.forEach((p) => tell(p, { inset: inset(p.displayId), fit: store.fit, look: (p.deck.video || {}).look, light: saver === 'light', cap: { best: 0, hd: 1080, low: 720 }[store.sharp], fade: store.fade, accent, viz: { style: store.vizStyle, place: store.vizPlace }, clock: clockFor(p), lyrics: lyricsStyle(p) }));
   if (musicPaper) {
     tell(musicPaper, { mini: !musicPaper.pop, fit: 'fit', accent });
     // Your own songs have no picture, so their player can stay out of sight. YouTube's has to be visible.
@@ -219,7 +235,7 @@ async function vizLoop() {
   let showing = false;
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   for (;;) {
-    const d = audible(), go = store.viz && store.sound && !browse && !talking() && papers.length > 0 && !covered && saver === 'play' && d.status.kind === 'playing' && !isPaused(d);
+    const d = audible(), go = store.viz && store.sound && !browse && !talking() && papers.some((p) => !p.asleep) && !covered && saver === 'play' && d.status.kind === 'playing' && !isPaused(d);
     let l = null;
     if (go) { const f = soundFrame(); try { l = f && await Promise.race([f.executeJavaScript(EQ.levels), sleep(500)]); } catch { /* the player is changing */ } }
     if (l || showing) papers.forEach((p) => { if (!p.win.isDestroyed()) p.win.webContents.send('levels', l || null); });
@@ -329,6 +345,7 @@ async function watchStill(d) {
   for (let i = 0; i < 4; i++) {
     await new Promise((ok) => setTimeout(ok, i ? 2000 : 4000));
     if (d.seq !== seq || !(random() || wantsVideo(d)) || isPaused(d)) return;
+    if (!windowOf(d) || windowOf(d).asleep) { d.watched = 0; return; } // no picture to look at
     const f = soundFrame(d); let now = null; try { now = f && await f.executeJavaScript(PEEK); } catch { /* the player is changing */ }
     if (!now) return; // can't tell, so let it play
     if (first) {
@@ -362,7 +379,7 @@ function desktopWindow(rect, title, crashed) {
 function settle(p, rect) { // may throw if Windows has no desktop layer
   const real = WIN ? screen.dipToScreenRect(null, rect) : rect;
   if (WIN) p.parent = desktop.attach(p.win, real);
-  if (!p.hidden) p.win.showInactive();
+  if (!p.hidden && !p.asleep) p.win.showInactive();
   if (WIN) desktop.place(p.win, p.parent, real);
 }
 const NO_LAYER = ' Try restarting your PC, then turn the wallpaper on again.';
@@ -741,12 +758,30 @@ function note(text) {
 /** Windows can cover or drop the wallpaper while it keeps playing. Put it back without restarting the video. */
 let healedAt = 0;
 function heal() {
-  const list = [...papers, ...(musicPaper && !musicPaper.pop ? [musicPaper] : [])].filter((p) => !p.hidden && !p.win.isDestroyed());
+  const list = [...papers, ...(musicPaper && !musicPaper.pop ? [musicPaper] : [])].filter((p) => !p.hidden && !p.asleep && !p.win.isDestroyed());
   if (Date.now() - healedAt < 5000) return;
   const why = list.map((p) => desktop.health(p.win)).find(Boolean); if (!why) return;
   healedAt = Date.now();
   note(`Put the wallpaper back (reason ${why}).`);
   for (const p of list) { try { settle(p, p === musicPaper ? musicRect() : screen.getAllDisplays().find((d) => d.id === p.displayId).bounds); } catch (e) { note(e.message); } } // music last, so it stays on top
+}
+/* ---- resting: no drawing while a window covers the whole screen ---- */
+const REST = 4000; // covered this long first, so quick switches change nothing
+function restOrWake() {
+  let changed = false;
+  for (const p of papers) {
+    if (p.win.isDestroyed()) continue;
+    const d = screen.getAllDisplays().find((x) => x.id === p.displayId); let c = false;
+    try { c = store.rest && !!d && (WIN ? desktop.covers(physical(d)) : !!(globalThis.testCovers && globalThis.testCovers())); } catch { /* keep showing it */ }
+    if (!c) p.since = 0; else p.since = p.since || Date.now();
+    const sleep = c && Date.now() - p.since >= REST; if (sleep === !!p.asleep) continue;
+    p.asleep = sleep; changed = true;
+    // Like a browser tab in the background: the sound plays on, the picture isn't decoded or drawn
+    p.win.webContents.setBackgroundThrottling(sleep);
+    if (sleep) p.win.hide(); else p.win.showInactive();
+  }
+  if (changed) { configure(); papers.filter((p) => !p.asleep && p.deck.now && p.deck.status.kind === 'playing').forEach((p) => watchStill(p.deck)); }
+  setTimeout(restOrWake, papers.some((p) => p.asleep) ? 150 : 1000); // quick to come back
 }
 let ticks = 0;
 function tick() {
@@ -757,7 +792,7 @@ function tick() {
   if (store.musicOn && musicPaper && gone(musicPaper)) return openMusic();
   if (!papers.length && !musicPaper) return;
   if (store.every) new Set(papers.map((p) => p.deck)).forEach((d) => {
-    if (d.status.kind === 'playing' && !isPaused(d) && !(d.video && d.video.id === 'radio') && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
+    if (d.status.kind === 'playing' && !isPaused(d) && !resting(d) && !(d.video && d.video.id === 'radio') && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
   });
   if (!WIN) return;
   heal();
@@ -945,7 +980,7 @@ const actions = {
   podFollow(s, on) { if (!Pod.isShow(s)) return; store.pods = store.pods.filter((x) => x.id !== s.id); if (on && store.pods.length < 300) store.pods.unshift(Pod.show(s)); save(); },
   podStart(e) { if (!Pod.isEpisode(e)) return; store.podLast = Pod.episode(e); save(); },
   podMark(key, t) { if (!/^[\da-f]{16}$/.test(key) || !Number.isFinite(t) || t < -1 || t > 1e6) return; delete store.podAt[key]; store.podAt[key] = Math.round(t); const k = Object.keys(store.podAt); if (k.length > 2000) delete store.podAt[k[0]]; save(); },
-  podPlaying(on) { if (podOn === !!on) return; podOn = !!on; if (podOn && tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } configure(); },
+  podPlaying(on) { if (podOn === !!on) return; podOn = !!on; podUsed = true; if (podOn && tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } configure(); },
   /* TV */
   tv(id) {
     const c = antChannel(id) || TV.find(id, store.tvCity, store.tvMine); if (!c) return;
@@ -1217,6 +1252,7 @@ function toggleMini() {
     mini.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     mini.on('blur', () => { miniShut = Date.now(); mini.hide(); });
     mini.on('close', (e) => { if (!quitting) { e.preventDefault(); mini.hide(); } });
+    catchUp(mini); letGo(mini, () => false);
     mini.loadFile(path.join(__dirname, 'mini.html'));
   }
   const t = tray.getBounds(), [w, h] = mini.getSize(), a = (t.width ? screen.getDisplayNearestPoint({ x: t.x, y: t.y }) : screen.getPrimaryDisplay()).workArea;
@@ -1253,6 +1289,7 @@ function showUi() {
     clipSeen = t;
     if (!parseLink(t).error && /youtu/.test(t)) { clip = t; push(); clip = ''; }
   });
+  catchUp(ui); letGo(ui, () => podUsed || !!browse || !!(tv && !tv.win));
   ui.loadFile(path.join(__dirname, 'ui.html'));
 }
 
@@ -1293,6 +1330,6 @@ else {
     screen.on('display-metrics-changed', (_e, _d, what) => (what.every((x) => x === 'workArea') ? configure() : redo()));
     powerMonitor.on('lock-screen', () => { locked = true; configure(); });
     powerMonitor.on('unlock-screen', () => { locked = false; configure(); });
-    setInterval(tick, 1000);
+    setInterval(tick, 1000); restOrWake();
   });
 }

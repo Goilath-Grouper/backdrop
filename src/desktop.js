@@ -10,6 +10,7 @@ module.exports = {
     return parent;
   },
   health: (win) => Number(native.health(hwnd(win))),
+  covers: (rect) => native.covers(...box(rect)),
   place: (win, parent, rect) => native.place(hwnd(win), parent, ...box(rect)),
   alive: native.alive, cover: native.cover, apps: native.apps, restorePicture: native.restore,
 };

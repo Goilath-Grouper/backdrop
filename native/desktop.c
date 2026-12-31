@@ -123,6 +123,34 @@ static napi_value Cover(napi_env env, napi_callback_info info) {
   if (kind) p_napi_create_string_utf8(env, kind, NAPI_AUTO_LENGTH, &out); else p_napi_get_null(env, &out);
   return out;
 }
+// covers(x, y, w, h) -> is that whole screen behind an app's window? Only solid windows count: see-through overlays don't.
+typedef struct { RECT r; HMONITOR mon; HWND front; int hit; } Cov;
+typedef HRESULT (WINAPI *GetAttr)(HWND, DWORD, PVOID, DWORD);
+static GetAttr get_attr(void) {
+  static GetAttr f; static int asked;
+  if (!asked) { asked = 1; HMODULE m = LoadLibraryW(L"dwmapi.dll"); if (m) f = (GetAttr)(void *)GetProcAddress(m, "DwmGetWindowAttribute"); }
+  return f;
+}
+static BOOL CALLBACK covering(HWND h, LPARAM lp) {
+  Cov *c = (Cov *)lp; RECT r; DWORD cloaked = 0; wchar_t cls[64] = L"";
+  if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+  if (GetWindowLongPtrW(h, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW)) return TRUE;
+  int full = h == c->front && GetWindowRect(h, &r) && r.left <= c->r.left && r.top <= c->r.top && r.right >= c->r.right && r.bottom >= c->r.bottom;
+  if (!full && !(IsZoomed(h) && MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == c->mon)) return TRUE;
+  GetClassNameW(h, cls, 64);
+  if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"XamlExplorerHostIslandWindow") || !wcscmp(cls, L"MultitaskingViewFrame") || !wcscmp(cls, L"ForegroundStaging")) return TRUE;
+  GetAttr attr = get_attr();
+  if (!attr || attr(h, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof cloaked) || cloaked) return TRUE; // on another virtual desktop, or asleep
+  c->hit = 1; return FALSE;
+}
+static napi_value Covers(napi_env env, napi_callback_info info) {
+  int32_t r[4] = {0}; args(env, info, 0, NULL, r);
+  Cov c = { { r[0], r[1], r[0] + r[2], r[1] + r[3] }, NULL, GetForegroundWindow(), 0 };
+  POINT mid = { r[0] + r[2] / 2, r[1] + r[3] / 2 };
+  c.mon = MonitorFromPoint(mid, MONITOR_DEFAULTTONULL);
+  if (c.mon) EnumWindows(covering, (LPARAM)&c);
+  napi_value out; p_napi_get_boolean(env, !!c.hit, &out); return out;
+}
 // apps() -> the .exe names of everything that has a window open. Only names, never window titles.
 typedef struct { DWORD pid[512]; int n; } Pids;
 static BOOL CALLBACK collect(HWND h, LPARAM lp) {
@@ -153,7 +181,7 @@ __declspec(dllexport) napi_value napi_register_module_v1(napi_env env, napi_valu
   HMODULE host = GetModuleHandleW(NULL);
 #define LOAD(n) if (!(p_##n = (__typeof__(p_##n))(void *)GetProcAddress(host, #n))) return exports;
   API(LOAD)
-  struct { const char *n; napi_callback f; } fs[] = { {"attach", Attach}, {"place", Place}, {"alive", Alive}, {"cover", Cover}, {"restore", Restore}, {"apps", Apps}, {"health", Health} };
-  for (int i = 0; i < 7; i++) { napi_value f; p_napi_create_function(env, fs[i].n, NAPI_AUTO_LENGTH, fs[i].f, NULL, &f); p_napi_set_named_property(env, exports, fs[i].n, f); }
+  struct { const char *n; napi_callback f; } fs[] = { {"attach", Attach}, {"place", Place}, {"alive", Alive}, {"cover", Cover}, {"restore", Restore}, {"apps", Apps}, {"health", Health}, {"covers", Covers} };
+  for (int i = 0; i < 8; i++) { napi_value f; p_napi_create_function(env, fs[i].n, NAPI_AUTO_LENGTH, fs[i].f, NULL, &f); p_napi_set_named_property(env, exports, fs[i].n, f); }
   return exports;
 }

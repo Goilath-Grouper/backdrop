@@ -1,1 +1,2 @@
-New: a Previous button goes back to the song or video you just had. It's in the app, the small panel, the pop-out player and the tray menu (shortcut Ctrl+Alt+B).
+Backdrop uses less of your PC. The wallpaper rests while a window covers the whole screen (the sound keeps playing), and a closed Backdrop window gives its memory back after a minute.
+New in Settings, Performance: choose how sharp the YouTube picture is. It now aims for about 1080p, which saves work on sharper screens. Pick "Best for your screen" for the old picture.
