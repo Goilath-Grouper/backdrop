@@ -29,7 +29,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   groups: [], group: null, // group = the one being shown and cycled through
   sched: { on: false, day: '07:00', night: '19:00', dayPick: '', nightPick: '', applied: '' },
   autoUpdate: true, seenVersion: '',
-  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, videoFirst: true, rest: true, sharp: 'hd', songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
+  fade: true, hideOwn: true, radio: 'any', randomAs: 'wallpaper', scene: 'any', skipStill: true, videoFirst: true, rest: true, park: true, sharp: 'hd', songName: true, stills: [], vizStyle: 'bars', vizPlace: 'bottom', sort: 'new', onBattery: 'light', whenBusy: 'light',
   theme: { name: 'red', base: '#7d0f19', accent: '#f4c550' },
   clock: { on: false, corner: 'tr', h24: false, date: true, weather: false, unit: 'f', place: null },
   lyrics: { ...Lyrics.DEFAULT }, shifts: {}, // shifts: seconds the words were moved, for each song
@@ -115,7 +115,7 @@ function linkOf(d) {
 function describe(d, on) {
   const v = d.video;
   let s = d.status;
-  if (on && s.kind === 'playing' && isPaused(d)) s = { kind: 'paused', why: userPaused ? 'user' : locked ? 'locked' : covered && !(d === musicDeck && store.musicInGames) ? 'covered' : 'saver' };
+  if (on && s.kind === 'playing' && (isPaused(d) || (parked && d !== musicDeck))) s = { kind: 'paused', why: !isPaused(d) ? 'rest' : userPaused ? 'user' : locked ? 'locked' : covered && !(d === musicDeck && store.musicInGames) ? 'covered' : 'saver' };
   if (d.notice) s = { ...s, text: d.notice };
   const saved = v && (v.radio ? d.now && byId(d.now.id) : v);
   return { current: v && v.id, fav: !!(saved && saved.fav), status: s, canNext: on && d.canAdvance(), canPrev: on && d.canPrevious(), link: linkOf(d),
@@ -389,6 +389,7 @@ function assignDecks() {
   new Set(papers.map((p) => p.deck)).forEach((d) => { if (!d.now && !d.resolving && d.video) d.begin(d.video); });
 }
 function openPapers() {
+  parked = null; idleSince = 0;
   closePapers();
   if (!store.on || !mainDeck.video) return push();
   let list = displayList();
@@ -407,7 +408,7 @@ function openPapers() {
   if (musicPaper && !musicPaper.pop && !musicPaper.win.isDestroyed()) { try { settle(musicPaper, musicRect()); } catch { /* tick puts it back */ } } // keep it above the new wallpaper
   push();
 }
-function turnOff() { store.on = false; userPaused = false; save(); closePapers(); [mainDeck, ...Object.values(screenDecks)].forEach((d) => { d.reset(); d.notice = ''; }); push(); }
+function turnOff() { parked = null; store.on = false; userPaused = false; save(); closePapers(); [mainDeck, ...Object.values(screenDecks)].forEach((d) => { d.reset(); d.notice = ''; }); push(); }
 
 /* ---- music: a small player in a corner of the desktop, while the wallpaper stays silent ---- */
 function musicRect() {
@@ -765,6 +766,34 @@ function heal() {
   note(`Put the wallpaper back (reason ${why}).`);
   for (const p of list) { try { settle(p, p === musicPaper ? musicRect() : screen.getAllDisplays().find((d) => d.id === p.displayId).bounds); } catch (e) { note(e.message); } } // music last, so it stays on top
 }
+/* ---- parking: paused for two minutes, the player itself is closed, which frees most of the app's memory ---- */
+const PARK = Number(process.env.BACKDROP_PARK) || 120000;
+let parked = null, idleSince = 0, parking = false; // parked = the screens the wallpaper was on
+function screenCovered(id) {
+  const d = screen.getAllDisplays().find((x) => x.id === id);
+  try { return !!d && (WIN ? desktop.covers(physical(d)) : !!(globalThis.testCovers && globalThis.testCovers())); } catch { return false; }
+}
+function parkOrReturn() {
+  if (parking) return;
+  if (parked) {
+    const idle = store.park && (isPaused(mainDeck) || (store.rest && store.pauseWhen !== 'never' && !heard(mainDeck) && parked.every(screenCovered)));
+    if (!idle) openPapers(); // picks up where it stopped
+    return;
+  }
+  const idle = store.park && store.on && papers.length > 0 && papers.every((p) => !p.win.isDestroyed() && p.deck.status.kind === 'playing' && (isPaused(p.deck) || resting(p.deck)));
+  if (!idle) { idleSince = 0; return; }
+  idleSince = idleSince || Date.now();
+  if (Date.now() - idleSince < PARK) return;
+  parking = true;
+  const decks = [...new Set(papers.map((p) => p.deck))], was = papers;
+  Promise.all(decks.map(songTime)).then((at) => {
+    parking = false;
+    if (papers !== was || !idleSince) return; // something changed meanwhile
+    decks.forEach((d, i) => { d.from = at[i]; });
+    parked = papers.map((p) => p.displayId); closePapers(); push();
+  });
+}
+
 /* ---- resting: no drawing while a window covers the whole screen ---- */
 const REST = 4000; // covered this long first, so quick switches change nothing
 function restOrWake() {
@@ -790,15 +819,15 @@ function tick() {
   const gone = (p) => p.win.isDestroyed() || (WIN && !p.pop && !desktop.alive(p.parent));
   if (store.on && papers.some(gone)) return openPapers();
   if (store.musicOn && musicPaper && gone(musicPaper)) return openMusic();
-  if (!papers.length && !musicPaper) return;
+  if (!papers.length && !musicPaper && !parked) return;
   if (store.every) new Set(papers.map((p) => p.deck)).forEach((d) => {
     if (d.status.kind === 'playing' && !isPaused(d) && !resting(d) && !(d.video && d.video.id === 'radio') && d.canAdvance() && ++d.played >= store.every * 60) d.advance();
   });
-  if (!WIN) return;
-  heal();
-  const c = store.pauseWhen === 'never' ? null : desktop.cover();
+  if (WIN) heal();
+  const c = store.pauseWhen === 'never' ? null : WIN ? desktop.cover() : globalThis.testCover || null;
   const hide = c === 'fullscreen' || (c === 'maximized' && store.pauseWhen === 'maximized');
   if (hide !== covered) { covered = hide; configure(); }
+  parkOrReturn();
 }
 
 /* ---- searching YouTube Music ---- */

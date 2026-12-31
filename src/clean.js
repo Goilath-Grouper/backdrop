@@ -13,7 +13,7 @@ const CORNERS = one('br', 'bl', 'tr', 'tl');
 const RULES = {
   volume: num(0, 100), sound: bool, eq: EQ.valid, cycle: bool, aboveBar: bool, shuffle: bool, viz: bool, musicInGames: bool, keysOn: bool, autoUpdate: bool, startup: bool,
   corner: CORNERS, every: one(0, 5, 15, 30, 60), fit: one('fill', 'fit'), display: text(40), pauseWhen: one('fullscreen', 'maximized', 'never'),
-  radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), scene: one('any', ...Object.keys(SCENES)), skipStill: bool, videoFirst: bool, rest: bool, sharp: one('best', 'hd', 'low'), songName: bool,
+  radio: one('any', ...Object.keys(GENRES)), randomAs: one('wallpaper', 'music'), scene: one('any', ...Object.keys(SCENES)), skipStill: bool, videoFirst: bool, rest: bool, park: bool, sharp: one('best', 'hd', 'low'), songName: bool,
   vizStyle: one('bars', 'wave', 'circle', 'glow'), vizPlace: one('bottom', 'middle', 'top'), sort: one('new', 'name', 'fav'), fade: bool, hideOwn: bool, onBattery: one('play', 'light', 'pause'), whenBusy: one('play', 'light', 'pause'), theme: Theme.valid,
   popTop: bool, antFull: bool, antenna: (h) => h === '' || Antenna.isHost(h), musicPop: bool, podSpeed: one(0.75, 1, 1.25, 1.5, 1.75, 2), tvCity: one('', ...Object.keys(TV.CITIES)),
 };

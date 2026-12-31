@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const thumb = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 const clock = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const TEXT = { loading: 'Loading...', playing: 'Playing on your desktop', idle: 'Off' };
-const WHY = { user: 'Paused', covered: 'Paused while another app fills the screen', locked: 'Paused while the PC is locked', saver: 'Paused to save power' };
+const WHY = { user: 'Paused', covered: 'Paused while another app fills the screen', locked: 'Paused while the PC is locked', rest: 'Resting while a window covers the screen', saver: 'Paused to save power' };
 const pict = (v) => (v.radio ? '' : v.file ? (v.thumb > 0 ? `${state.media}/t/${v.id}?${v.thumb}` : '') : v.list ? v.cover && thumb(v.cover) : thumb(v.id));
 const nameOf = (v) => v.title || (v.audio ? 'Song' : v.file ? 'Video file' : v.list ? 'YouTube playlist' : 'YouTube video');
 let shown = 'walls'; // 'music' in the group row is a filter of this window only
@@ -55,7 +55,7 @@ function render(s) {
   $('eqmsg').textContent = s.eqFailed ? "The equalizer couldn't connect to this video, so it's playing with normal sound." : s.eq.on && !s.sound ? 'Turn on Play sound to hear this.' : '';
   drawMusic(s); drawSettings(s); drawLook(s); drawTv(s); drawPod(s);
   $('popwall').hidden = !(s.on && v && s.now && v.id !== 'scene' && v.kind !== 'scene') || s.musicOn;
-  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'videoFirst', 'songName']) $(k).checked = s[k];
+  $('fit').value = s.fit; $('pauseWhen').value = s.pauseWhen; for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'park', 'videoFirst', 'songName']) $(k).checked = s[k];
   const opts = [['all', 'Every screen'], ...(s.displays.length > 1 ? [['each', 'A different video on each']] : []), ...s.displays.map((d) => [String(d.id), d.name])];
   $('display').replaceChildren(...opts.map(([a, b]) => new Option(b, a)));
   $('display').value = opts.some((o) => o[0] === s.display) ? s.display : 'all';
@@ -417,7 +417,7 @@ const trim = async () => { if (!state.current) return; const r = await call('tri
 $('start').onchange = trim; $('end').onchange = trim;
 $('volume').oninput = () => call('set', 'volume', Number($('volume').value));
 for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy', 'sharp', 'randomAs', 'vizStyle', 'vizPlace', 'sort']) $(k).onchange = () => call('set', k, $(k).value);
-for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
+for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'park', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
 $('next').onclick = () => call('next'); $('prev').onclick = () => call('prev');
 $('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };

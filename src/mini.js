@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const WHY = { user: 'Paused', covered: 'Paused during your game', locked: 'Paused', saver: 'Paused to save power' };
+const WHY = { user: 'Paused', covered: 'Paused during your game', locked: 'Paused', rest: 'Resting', saver: 'Paused to save power' };
 let state = null, painted = '';
 async function call(...a) { const r = await app.call(...a); if (r && r.state) render(r.state); }
 function render(s) {
