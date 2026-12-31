@@ -13,7 +13,7 @@
 <div class="row addr"><label for="url">Web link</label><input id="url" readonly><button type="button" id="copyUrl">Copy</button></div>
 <div class="row pick"><p id="picked" role="status"></p><button type="button" id="useSong">Use this video</button><button type="button" id="useMusic">Play as music</button><button type="button" class="main" id="useList">Use whole playlist</button></div></div>
 <nav id="nav"><div role="tablist" aria-label="Sections">
-  <button role="tab" id="tab-walls" aria-controls="walls" aria-selected="true">Wallpapers</button><button role="tab" id="tab-tvp" aria-controls="tvp" aria-selected="false">TV</button><button role="tab" id="tab-podp" aria-controls="podp" aria-selected="false">Podcasts</button><button role="tab" id="tab-soundp" aria-controls="soundp" aria-selected="false">Sound</button><button role="tab" id="tab-lookp" aria-controls="lookp" aria-selected="false">Look</button><button role="tab" id="tab-setp" aria-controls="setp" aria-selected="false">Settings</button></div>
+  <button role="tab" id="tab-walls" aria-controls="walls" aria-selected="true">Wallpapers</button><button role="tab" id="tab-tvp" aria-controls="tvp" aria-selected="false">TV</button><button role="tab" id="tab-podp" aria-controls="podp" aria-selected="false">Podcasts</button><button role="tab" id="tab-soundp" aria-controls="soundp" aria-selected="false">Sound</button><button role="tab" id="tab-editp" aria-controls="editp" aria-selected="false">Editor</button><button role="tab" id="tab-lookp" aria-controls="lookp" aria-selected="false">Look</button><button role="tab" id="tab-setp" aria-controls="setp" aria-selected="false">Settings</button></div>
   <button id="random" title="Plays a random music video from YouTube">Random song</button>
   <label class="check"><input type="checkbox" id="sound">Play sound</label>
   <label id="volwrap"><input type="range" id="volume" aria-label="Volume" min="5" max="100" step="5"><output id="vol"></output></label></nav>
@@ -77,11 +77,26 @@
   <p class="hint">Podcasts keep playing when you close this window. Pause them from the Backdrop icon near the clock. Your wallpaper and music go quiet while one plays. Shows are found through Apple's podcast directory.</p>
   <audio id="podsound" preload="none"></audio>
 </div>
+<div id="editp" class="page" role="tabpanel" aria-labelledby="tab-editp" hidden>
+  <section class="panel"><h2>Music editor</h2>
+    <p class="hint first">Open a song, drag across the wave to mark a part, then use the tools. With nothing marked, a tool works on the whole song. Saving makes a new file, so your original stays as it was.</p>
+    <div class="row"><button id="edopen">Open a file</button><label class="grow">Or one of your songs<select id="edsongs"></select></label></div>
+    <p id="edmsg" role="status"></p>
+    <div id="edbody" hidden><canvas id="wave" width="1600" height="240" aria-label="Sound wave. Drag to mark a part."></canvas><p id="edinfo"></p>
+      <div class="row wrap"><button class="main" id="edplay">Play</button><button id="edundo">Undo</button><button id="edall">Mark nothing</button></div>
+      <div class="row wrap"><button data-op="keep">Keep marked only</button><button data-op="cut">Cut out</button><button data-op="silence">Silence</button><button data-op="fadeIn">Fade in</button><button data-op="fadeOut">Fade out</button><button data-op="louder">Louder</button><button data-op="quieter">Quieter</button><button data-op="normalize">Even out volume</button><button data-op="echo">Echo</button><button data-op="reverse">Reverse</button><button id="edfast">Faster</button><button id="edslow">Slower</button></div>
+      <label for="edwords">Add spoken words where the mark starts</label><div class="row"><input id="edwords" autocomplete="off" maxlength="1500" placeholder="Type what the voice should say"><select id="edvoice" aria-label="Speaking voice"></select><button id="edsay">Add voice</button></div>
+      <label for="edname">Save as</label><div class="row"><input id="edname" autocomplete="off" maxlength="80"><button class="main" id="edsave">Save</button><button id="edsaveplay">Save and play</button></div>
+    </div></section>
+</div>
 <div id="soundp" class="page" role="tabpanel" aria-labelledby="tab-soundp" hidden>
   <section class="panel"><h2>Music generator</h2>
     <p class="hint first">Makes a new instrumental on your PC and saves it in your Music folder, under Backdrop. With LM Studio help turned on in Settings, your model chooses the sound from your description.</p>
     <form id="genform"><label for="gentext">Describe it (optional)</label><input id="gentext" autocomplete="off" placeholder="Slow and rainy, for studying">
-      <div class="row two"><label>Style<select id="genstyle"><option value="">Choose for me</option><option value="lofi">Lo-fi beats</option><option value="ambient">Calm ambient</option><option value="synthwave">Synthwave</option><option value="chiptune">8-bit game</option></select></label><label>Length<select id="genlen"><option value="60">1 minute</option><option value="120" selected>2 minutes</option><option value="240">4 minutes</option></select></label><button class="main" id="genmake">Make music</button></div></form>
+      <div class="row two"><label>Style<select id="genstyle"><option value="">Choose for me</option><option value="lofi">Lo-fi beats</option><option value="ambient">Calm ambient</option><option value="synthwave">Synthwave</option><option value="chiptune">8-bit game</option><option value="pop">Pop</option><option value="house">House</option><option value="trap">Trap</option><option value="rock">Rock</option><option value="funk">Funk</option><option value="jazz">Jazz cafe</option><option value="reggae">Reggae</option><option value="country">Country</option><option value="cinematic">Cinematic</option><option value="piano">Solo piano</option></select></label><label>Length<select id="genlen"><option value="60">1 minute</option><option value="120" selected>2 minutes</option><option value="240">4 minutes</option></select></label><button class="main" id="genmake">Make music</button></div>
+      <div class="row two"><label>Singing (no words)<select id="gensing"><option value="none">None</option><option value="high">High voice</option><option value="low">Low voice</option><option value="choir">Choir</option></select></label><label>Speaking voice<select id="genvoice"></select></label></div>
+      <label for="genwords">Words to speak over the music (optional)</label><textarea id="genwords" rows="4" maxlength="1500"></textarea>
+      <div class="row"><button type="button" id="genwrite">Write words with LM Studio</button><button type="button" id="genedit" hidden>Edit this track</button></div></form>
     <p id="genmsg" role="status"></p></section>
   <section class="panel" id="musicp"><h2>Separate music</h2>
     <div id="musicrow"><img id="mshot" alt="" hidden><div id="minfo"><p id="mtitle"></p><p id="mtrack"></p><p id="mstatus" role="status"></p>
@@ -166,4 +181,4 @@
     <label class="check"><input type="checkbox" id="startup">Start with Windows</label>
     <p class="hint">Closing this window leaves the wallpaper running. Click the Backdrop icon near the clock for quick controls, or right-click it to quit.</p></section>
 </div>
-<script src="theme.js"></script><script src="ui.js"></script></body></html>
+<script src="theme.js"></script><script src="edit.js"></script><script src="ui.js"></script><script src="editor.js"></script></body></html>

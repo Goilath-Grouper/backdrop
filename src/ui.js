@@ -107,7 +107,7 @@ function chips(box, items) {
 }
 function showTab(name) {
   shown = name || shown;
-  for (const k of ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp']) { $(k).hidden = k !== shown || !!(state && state.browsing); $('tab-' + k).setAttribute('aria-selected', k === shown); }
+  for (const k of ['walls', 'tvp', 'podp', 'soundp', 'editp', 'lookp', 'setp']) { $(k).hidden = k !== shown || !!(state && state.browsing); $('tab-' + k).setAttribute('aria-selected', k === shown); }
   if (state) { $('add').hidden = state.browsing || (shown === 'tvp' && !!state.tvNow && state.tvNow.where === 'tab'); tellSlot(); }
 }
 
@@ -428,7 +428,7 @@ $('aiform').onsubmit = async (e) => {
 };
 $('genform').onsubmit = async (e) => {
   e.preventDefault(); $('genmake').disabled = true; $('genmsg').textContent = 'Making your track...';
-  try { const r = await call('makeMusic', $('gentext').value, $('genstyle').value, Number($('genlen').value)); $('genmsg').textContent = r.error || `Playing "${r.title}". ${r.note}`; } finally { $('genmake').disabled = false; }
+  try { const r = await call('makeMusic', $('gentext').value, $('genstyle').value, Number($('genlen').value), $('gensing').value, $('genwords').value, $('genvoice').value); if (r.id) { $('genedit').hidden = false; $('genedit').dataset.id = r.id; } $('genmsg').textContent = r.error || `Playing "${r.title}". ${r.note}`; } finally { $('genmake').disabled = false; }
 };
 $('find').onsubmit = async (e) => { e.preventDefault(); $('qlabel').textContent = 'Search'; const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };
 for (const [k, n] of [['signin', 'signIn'], ['music', 'openMusic'], ['openNow', 'openLink'], ['library', 'library'], ['signout', 'signOut']]) $(k).onclick = () => call(n);
@@ -483,9 +483,9 @@ $('addFiles').onclick = async () => { const r = await call('addFiles'); $('msg')
 const sched = async (o) => { const r = await call('sched', o); $('schedmsg').textContent = r.error || ''; };
 $('schedon').onchange = () => sched({ on: $('schedon').checked });
 for (const k of ['day', 'night', 'dayPick', 'nightPick']) $(k).onchange = () => sched({ [k]: $(k).value });
-for (const k of ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp']) $('tab-' + k).onclick = () => { showTab(k); if (k === 'setp') call('apps'); };
+for (const k of ['walls', 'tvp', 'podp', 'soundp', 'editp', 'lookp', 'setp']) $('tab-' + k).onclick = () => { showTab(k); if (k === 'setp') call('apps'); };
 $('nav').querySelector('[role=tablist]').onkeydown = (e) => {
-  const all = ['walls', 'tvp', 'podp', 'soundp', 'lookp', 'setp'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
+  const all = ['walls', 'tvp', 'podp', 'soundp', 'editp', 'lookp', 'setp'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
   showTab(all[(all.indexOf(shown) + d + all.length) % all.length]); $('tab-' + shown).focus();
 };
 $('useSong').onclick = () => use('video');

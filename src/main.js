@@ -8,7 +8,7 @@ const media = require('./media');
 const os = require('os');
 const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
 const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast'), Antenna = require('./antenna');
-const Versions = require('./versions'), AI = require('./ai'), Compose = require('./compose');
+const Versions = require('./versions'), AI = require('./ai'), Compose = require('./compose'), Edit = require('./edit'), Speak = require('./speak');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -183,7 +183,8 @@ function inset(displayId) {
 let podUsed = false; // a podcast is loaded in the main window
 let podOn = false; // a podcast is playing
 let composing = false; // the music generator is working
-const talking = () => podOn || !!(tv && !tv.muted); // the TV or a podcast has the sound
+let editPlaying = false; // the music editor is playing
+const talking = () => podOn || editPlaying || !!(tv && !tv.muted); // the TV or a podcast has the sound
 const softer = () => sleepDim * (quietNow ? store.quiet.level / 100 : 1);
 function configure() {
   const main = audible(), volume = (d) => (d === main && store.sound && !browse && !talking() ? Math.round(store.volume * softer()) : 0);
@@ -440,6 +441,12 @@ function openMusic() {
 }
 /** You started a song, so it gets the sound. */
 function takeSound() { podTell('pause'); if (tv && !tv.muted) { tv.muted = true; tv.view.webContents.setAudioMuted(true); } }
+/** Puts a sound file in your list of own songs. */
+function addSong(f) {
+  const id = media.idFor(f);
+  if (!byId(id)) store.videos.unshift({ id, file: f, audio: true, music: true, title: path.parse(f).name, start: 0, end: 0, groups: [] });
+  save(); return id;
+}
 function playMusic(v) {
   takeSound();
   musicError = ''; userPaused = false; musicDeck.fails = 0; musicDeck.begin(v);
@@ -1058,7 +1065,7 @@ const actions = {
     return first ? playMusic(byId(first)) : { error: "Backdrop can't play that kind of file." };
   },
   /** Composes a new instrumental, saves it with your music and plays it. */
-  async makeMusic(text, style, seconds) {
+  async makeMusic(text, style, seconds, singer, words, voice) {
     if (composing) return { error: 'Still making the last one.' };
     composing = true;
     try {
@@ -1066,16 +1073,60 @@ const actions = {
       let ask = Compose.guess(said), note = '';
       if (said && store.aiOn) { try { ask = await AI.musicSettings(store.aiHost, said); } catch (e) { note = AI.why(e) + ' Chose from your words instead.'; } }
       if (Object.hasOwn(Compose.STYLES, style)) ask.style = style;
-      const t = await Compose.make({ ...ask, seconds });
+      const t = await Compose.make({ ...ask, seconds, singer });
+      const spoken = String(words || '').trim();
+      if (spoken) {
+        try {
+          const talk = Edit.readWav(await Speak.say(spoken, voice)), music = Edit.readWav(t.wav);
+          t.wav = Buffer.from(Edit.wav(Edit.over(music.ch, talk.ch[0], talk.rate, music.rate, music.rate * Math.min(6, music.ch[0].length / music.rate / 6)), music.rate));
+          t.title += ' and voice';
+        } catch { note = (note + " Couldn't make the spoken voice, so this one is music only.").trim(); }
+      }
       const dir = path.join(app.getPath('music'), 'Backdrop'); fs.mkdirSync(dir, { recursive: true });
       let f, i = 1; do { f = path.join(dir, `${t.title}${i > 1 ? ' ' + i : ''}.wav`); i++; } while (fs.existsSync(f));
       await fs.promises.writeFile(f, t.wav);
-      const id = media.idFor(f);
-      store.videos.unshift({ id, file: f, audio: true, music: true, title: path.parse(f).name, start: 0, end: 0, groups: [] }); save();
+      const id = addSong(f);
       playMusic(byId(id));
-      return { title: path.parse(f).name, note };
+      return { id, title: path.parse(f).name, note };
     } catch (e) { return { error: "Couldn't make the track. Check that your disk isn't full." }; } finally { composing = false; }
   },
+  async voices() { return { voices: await Speak.voices() }; },
+  async writeWords(about) {
+    if (!store.aiOn) return { error: 'Turn on LM Studio help in Settings first, or type the words yourself.' };
+    try { return { words: await AI.lyrics(store.aiHost, String(about || '').trim() || 'anything calm and hopeful') }; } catch (e) { return { error: AI.why(e) }; }
+  },
+  /** The editor opens a saved song, or a file you choose. */
+  async editOpen(id) {
+    let f = null;
+    if (id) { const v = byId(id); if (v && v.audio) f = v.file; }
+    else {
+      const r = await dialog.showOpenDialog(ui, { title: 'Open a song to edit', properties: ['openFile'], filters: [{ name: 'Music', extensions: media.AUDIO }] });
+      if (r.canceled || !r.filePaths.length) return; f = r.filePaths[0];
+    }
+    if (!f || !media.AUDIO.includes(path.extname(f).slice(1).toLowerCase())) return { error: "Backdrop can't edit that kind of file." };
+    try {
+      if ((await fs.promises.stat(f)).size > 120e6) return { error: 'That file is too big to edit here.' };
+      return { name: path.parse(f).name, bytes: await fs.promises.readFile(f) };
+    } catch { return { error: "That file couldn't be opened. It may have been moved." }; }
+  },
+  /** Always saves a new file, so the original stays as it was. */
+  async editSave(name, bytes, play) {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 45 || bytes.length > 200e6) return { error: "There's nothing to save." };
+    const clean = String(name || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 80) || 'My edit';
+    try {
+      const dir = path.join(app.getPath('music'), 'Backdrop'); fs.mkdirSync(dir, { recursive: true });
+      let f, i = 1; do { f = path.join(dir, `${/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(clean) ? clean + ' song' : clean}${i > 1 ? ' ' + i : ''}.wav`); i++; } while (fs.existsSync(f));
+      await fs.promises.writeFile(f, bytes);
+      const id = addSong(f); if (play) playMusic(byId(id)); else save();
+      return { saved: path.parse(f).name };
+    } catch { return { error: "Couldn't save it. Check that your disk isn't full." }; }
+  },
+  /** Spoken words for the editor to lay over a song. */
+  async editVoice(words, voice) {
+    const said = String(words || '').trim(); if (!said) return { error: 'Type the words to speak.' };
+    try { return { bytes: await Speak.say(said, voice) }; } catch { return { error: "Windows couldn't make that voice." }; }
+  },
+  editPlaying(on) { if (editPlaying === !!on) return; editPlaying = !!on; configure(); },
   look(id, l) { const v = byId(id); if (!v || v.audio || (l && !isLook(l))) return; if (l) v.look = { bright: l.bright, blur: l.blur, color: l.color }; else delete v.look; save(); configure(); },
   clock(change) {
     const c = { ...store.clock };
@@ -1347,7 +1398,7 @@ function showUi() {
   ui.removeMenu();
   textMenu(ui.webContents);
   ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  ui.on('close', (e) => { if (!quitting) { e.preventDefault(); closeBrowse(); if (tv && !tv.win) closeTv(); ui.hide(); } });
+  ui.on('close', (e) => { if (!quitting) { e.preventDefault(); ui.webContents.send('closing'); actions.editPlaying(false); closeBrowse(); if (tv && !tv.win) closeTv(); ui.hide(); } });
   ui.on('resize', () => { sizeBrowse(); if (ui.whole) placeTv(); });
   ui.on('focus', async () => { // coming back from your browser with a copied YouTube link: put it in the box
     const t = await copied();

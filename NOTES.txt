@@ -1,2 +1,2 @@
-New: a music generator on the Sound tab makes instrumental tracks on your PC (lo-fi, ambient, synthwave or 8-bit).
-New: LM Studio can help with searches. Turn it on in Settings, then describe what you want in the top box.
+New: a music editor tab. Cut, fade, change volume and speed, add echo or a spoken voice, and save as a new song.
+New: the music generator has 14 styles, wordless singing, and Windows voices that speak your words (LM Studio can write them).

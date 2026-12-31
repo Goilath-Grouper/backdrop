@@ -1,0 +1,36 @@
+// The music editor and voices inside the real app. Windows voices are stood in for.
+const { app, BrowserWindow } = require('electron'), fs = require('fs'), os = require('os'), path = require('path');
+const data = process.env.BACKDROP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'ed-')); app.setPath('music', path.join(data, 'music'));
+const Speak = require('../src/speak'), Edit = require('../src/edit');
+Speak.voices = async () => ['Microsoft David Desktop', 'Microsoft Zira Desktop'];
+Speak.say = async () => Buffer.from(Edit.wav([Float32Array.from({ length: 22050 * 2 }, (_, i) => 0.4 * Math.sin(i / 8))], 22050));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)); let bad = 0;
+const ok = (c, m, x) => { console.log((c ? 'ok   ' : 'FAIL ') + m + (c ? '' : ' ' + JSON.stringify(x))); if (!c) bad++; };
+process.on('unhandledRejection', (e) => { console.log('FAIL', e.stack); app.exit(2); });
+const find = (re) => BrowserWindow.getAllWindows().find((w) => re.test(w.webContents.getURL()));
+const U = (c) => find(/ui\.html/).webContents.executeJavaScript(c), txt = (id) => U(`document.getElementById('${id}').textContent`), click = (id) => U(`document.getElementById('${id}').click()`);
+const secs = async () => { const m = /^(\d+):([\d.]+) long/.exec(await txt('edinfo')); return +m[1] * 60 + +m[2]; };
+const files = () => fs.readdirSync(path.join(data, 'music', 'Backdrop'));
+app.whenReady().then(async () => {
+  await wait(3500); const errors = []; find(/ui\.html/).webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
+  await click('tab-soundp'); await wait(800);
+  ok((await U(`document.getElementById('genvoice').options.length`)) === 3, 'lists the voices');
+  await U(`document.getElementById('genstyle').value='jazz';document.getElementById('gensing').value='choir';document.getElementById('genwords').value='hello there';document.getElementById('genlen').value='60';document.getElementById('genmake').click()`); await wait(10000);
+  ok(/Jazz cafe with singing.*and voice/.test(await txt('genmsg')), 'makes singing plus a spoken voice', await txt('genmsg'));
+  await click('genedit'); await wait(3000); ok((await secs()) === 60, 'opens it in the editor', await txt('edinfo'));
+  const drag = await U(`(()=>{const r=document.getElementById('wave').getBoundingClientRect();return [r.left,r.top+r.height/2,r.width]})()`), wc = find(/ui\.html/).webContents, [x, y, w] = drag.map(Math.round);
+  wc.sendInputEvent({ type: 'mouseDown', x: x + 1, y, button: 'left', clickCount: 1 }); wc.sendInputEvent({ type: 'mouseMove', x: x + Math.round(w / 2), y, button: 'left', modifiers: ['leftButtonDown'] }); wc.sendInputEvent({ type: 'mouseUp', x: x + Math.round(w / 2), y, button: 'left', clickCount: 1 }); await wait(500);
+  ok(/Marked 0:00.\d to 0:(29|30)/.test(await txt('edinfo')), 'drag marks a part', await txt('edinfo'));
+  if (process.env.SHOT) fs.writeFileSync(process.env.SHOT, (await wc.capturePage()).toPNG());
+  await U(`document.querySelector('[data-op=cut]').click()`); await wait(600); ok(Math.abs((await secs()) - 30) < 1, 'cut out', await txt('edinfo'));
+  await click('edundo'); await wait(600); ok((await secs()) === 60, 'undo');
+  await click('edfast'); await wait(1500); ok(Math.abs((await secs()) - 54.5) < 0.3, 'faster', await txt('edinfo'));
+  await U(`document.getElementById('edwords').value='intro';document.getElementById('edsay').click()`); await wait(1500); ok((await txt('edmsg')) === '', 'adds a voice', await txt('edmsg'));
+  await click('edplay'); await wait(1200); ok((await txt('edplay')) === 'Stop', 'plays'); await click('edplay'); await wait(300); ok((await txt('edplay')) === 'Play', 'stops');
+  await U(`document.getElementById('edname').value='My: mix?';document.getElementById('edsave').click()`); await wait(3000);
+  ok(/Saved "My  mix"/.test(await txt('edmsg')) && files().includes('My  mix.wav') && files().length === 2, 'saves a new file with a safe name', [await txt('edmsg'), files()]);
+  ok(Edit.readWav(fs.readFileSync(path.join(data, 'music', 'Backdrop', 'My  mix.wav'))).rate === 44100, 'saved file is good');
+  ok(!errors.length, 'no errors in the window', errors);
+  console.log(bad ? bad + ' FAILED' : 'ALL PASS'); app.exit(bad ? 1 : 0);
+});
+require('../src/main.js');

@@ -43,11 +43,18 @@ async function searchWords(host, request, site, ms = 90000) {
   if (!words) throw new Error('empty');
   return words;
 }
-const MUSIC = 'You choose settings for a simple music generator. Reply with JSON only: {"style":"lofi"|"ambient"|"synthwave"|"chiptune","bpm":50-160,"minor":true|false,"key":"C".."B"}. Pick what best fits the description.';
+const Compose = require('./compose');
+const MUSIC = 'You choose settings for a simple music generator. Reply with JSON only: {"style":' + Object.keys(Compose.STYLES).map((k) => `"${k}"`).join('|') + ',"bpm":50-160,"minor":true|false,"key":"C".."B"}. Pick what best fits the description.';
 async function musicSettings(host, request, ms = 90000) {
   const text = (await chat(host, MUSIC, request, ms)).replace(/<think>[\s\S]*?(<\/think>|$)/gi, ' ');
   const m = /\{[^{}]*\}/.exec(text);
   try { const o = JSON.parse(m[0]); return { style: o.style, bpm: o.bpm, minor: o.minor, key: o.key }; } catch { throw new Error('empty'); }
+}
+const LYRICS = 'Write short spoken words to play over an instrumental: 4 to 8 short lines, original, no headings, no notes, plain text only. Never quote existing songs or poems.';
+async function lyrics(host, about, ms = 120000) {
+  const text = (await chat(host, LYRICS, about, ms)).replace(/<think>[\s\S]*?(<\/think>|$)/gi, ' ').replace(/[*_#`]/g, '').trim().slice(0, 900);
+  if (!text) throw new Error('empty');
+  return text;
 }
 /** Why it didn't work, in plain words. */
 function why(e) {
@@ -58,4 +65,4 @@ function why(e) {
   if (e.status) return `LM Studio couldn't answer (error ${e.status}). Check that a model is loaded.`;
   return "Can't reach LM Studio. Open it and start its server.";
 }
-module.exports = { isHost, tidyHost, model, tidy, searchWords, musicSettings, why };
+module.exports = { isHost, tidyHost, model, tidy, searchWords, musicSettings, lyrics, why };
