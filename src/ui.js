@@ -299,7 +299,7 @@ function drawLook(s) {
   const v = s.videos.find((x) => x.id === s.current), l = (v && v.look) || { bright: 100, blur: 0, color: 100 };
   $('look').hidden = !v; $('tune').hidden = !v; if (!$('look').contains(document.activeElement) || !document.activeElement.matches(':active')) { $('lb').value = l.bright; $('lf').value = l.blur; $('lc').value = l.color; }
   $('lbo').textContent = $('lb').value + '%'; $('lfo').textContent = +$('lf').value ? $('lf').value : 'Off'; $('lco').textContent = $('lc').value + '%';
-  $('onBattery').value = s.onBattery; $('whenBusy').value = s.whenBusy; $('sharp').value = s.sharp;
+  $('onBattery').value = s.onBattery; $('whenBusy').value = s.whenBusy; $('aiOn').checked = s.aiOn; if (document.activeElement !== $('aihost')) $('aihost').value = s.aiHost; $('sharp').value = s.sharp;
   $('saverstate').textContent = { play: 'Running normally.', light: 'Using a lighter picture right now.', pause: 'Wallpaper paused to save power.' }[s.saver] + (s.onBatteryNow ? ' You\'re on battery.' : '');
   const key = JSON.stringify([s.rules, s.ruleNow, s.videos.map((x) => x.title), s.groups]);
   if ($('rules').dataset.key !== key) {
@@ -399,7 +399,8 @@ $('add').onsubmit = async (e) => {
   e.preventDefault(); $('msg').textContent = ''; const text = $('link').value.trim(); $('go').disabled = true;
   try {
     if (!text) { $('msg').textContent = 'Paste a link or type something to search for.'; return $('link').focus(); }
-    if (!isLink(text)) { $('q').value = text; $('site').value = $('site2').value; $('link').value = ''; await call('browse', text, $('site').value); return; }
+    if (!isLink(text)) { $('q').value = text; $('site').value = $('site2').value; $('link').value = ''; if (state.aiOn) $('go').textContent = 'Asking LM Studio...';
+      const r = await call('smartBrowse', text, $('site').value); if (r.words) { $('q').value = r.words; $('qlabel').textContent = r.note || 'Search'; } return; }
     const r = await call('add', text); if (r.error) $('msg').textContent = r.error; else $('link').value = '';
   } finally { $('go').disabled = false; boxMode(); }
 };
@@ -420,7 +421,16 @@ for (const k of ['fit', 'display', 'pauseWhen', 'corner', 'onBattery', 'whenBusy
 for (const k of ['startup', 'sound', 'cycle', 'shuffle', 'aboveBar', 'fade', 'hideOwn', 'viz', 'musicInGames', 'keysOn', 'autoUpdate', 'skipStill', 'rest', 'park', 'videoFirst', 'songName']) $(k).onchange = () => call('set', k, $(k).checked);
 $('every').onchange = () => call('set', 'every', Number($('every').value));
 $('next').onclick = () => call('next'); $('prev').onclick = () => call('prev');
-$('find').onsubmit = async (e) => { e.preventDefault(); const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };
+$('aiOn').onchange = () => call('set', 'aiOn', $('aiOn').checked);
+$('aiform').onsubmit = async (e) => {
+  e.preventDefault(); $('aimsg').textContent = 'Checking...'; $('aitest').disabled = true;
+  try { const r = await call('aiCheck', $('aihost').value); $('aimsg').textContent = r.error || `Connected. Model: ${r.model}`; } finally { $('aitest').disabled = false; }
+};
+$('genform').onsubmit = async (e) => {
+  e.preventDefault(); $('genmake').disabled = true; $('genmsg').textContent = 'Making your track...';
+  try { const r = await call('makeMusic', $('gentext').value, $('genstyle').value, Number($('genlen').value)); $('genmsg').textContent = r.error || `Playing "${r.title}". ${r.note}`; } finally { $('genmake').disabled = false; }
+};
+$('find').onsubmit = async (e) => { e.preventDefault(); $('qlabel').textContent = 'Search'; const r = await call('browse', $('q').value, $('site').value); if (r.error) $('q').focus(); };
 for (const [k, n] of [['signin', 'signIn'], ['music', 'openMusic'], ['openNow', 'openLink'], ['library', 'library'], ['signout', 'signOut']]) $(k).onclick = () => call(n);
 for (const [k, w] of [['copyUrl', 'page'], ['copyNow', 'now']]) $(k).onclick = async () => { await call('copy', w); $(k).textContent = 'Copied'; setTimeout(() => { $(k).textContent = 'Copy'; }, 1500); };
 const said = (b, t) => { const o = b.dataset.t || (b.dataset.t = b.textContent); b.textContent = t; clearTimeout(b.timer); b.timer = setTimeout(() => { b.textContent = o; }, 1500); };

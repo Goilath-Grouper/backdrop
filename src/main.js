@@ -8,7 +8,7 @@ const media = require('./media');
 const os = require('os');
 const { clean, RULES, PICK, isLook, isPlace, isRule, isKey, isQuiet, isLyrics, isShift } = require('./clean');
 const Lyrics = require('./lyrics'), TV = require('./tv'), Pod = require('./podcast'), Antenna = require('./antenna');
-const Versions = require('./versions');
+const Versions = require('./versions'), AI = require('./ai'), Compose = require('./compose');
 const { Radio, GENRES, SCENES, HOLIDAYS, holidayOn } = require('./radio');
 const Theme = require('./theme');
 const { spawn } = require('child_process');
@@ -36,6 +36,7 @@ const DEFAULTS = { videos: [], current: null, on: false, sound: false, volume: 5
   quiet: { on: false, from: '22:00', to: '07:00', level: 0 },
   holiday: { on: false, picks: Object.fromEntries(HOLIDAYS.map((h) => [h[0], h[4]])), applied: '', before: null },
   pods: [], podAt: {}, podLast: null, podSpeed: 1, // followed shows, how far you got in each episode (-1 = finished), and the last one played
+  aiOn: false, aiHost: '', // LM Studio help with searching
   antenna: '', antFull: false, // the TV tuner's address, and whether to keep the full 1080 picture
   tvCity: '', tvMine: [], popTop: true, musicPop: false, popAt: {}, // popAt: where each pop-out window was
   rules: [], before: null, // wallpapers for certain apps, and what was showing before one of them took over
@@ -181,6 +182,7 @@ function inset(displayId) {
 
 let podUsed = false; // a podcast is loaded in the main window
 let podOn = false; // a podcast is playing
+let composing = false; // the music generator is working
 const talking = () => podOn || !!(tv && !tv.muted); // the TV or a podcast has the sound
 const softer = () => sleepDim * (quietNow ? store.quiet.level / 100 : 1);
 function configure() {
@@ -1055,6 +1057,25 @@ const actions = {
     save();
     return first ? playMusic(byId(first)) : { error: "Backdrop can't play that kind of file." };
   },
+  /** Composes a new instrumental, saves it with your music and plays it. */
+  async makeMusic(text, style, seconds) {
+    if (composing) return { error: 'Still making the last one.' };
+    composing = true;
+    try {
+      const said = String(text || '').trim().slice(0, 500);
+      let ask = Compose.guess(said), note = '';
+      if (said && store.aiOn) { try { ask = await AI.musicSettings(store.aiHost, said); } catch (e) { note = AI.why(e) + ' Chose from your words instead.'; } }
+      if (Object.hasOwn(Compose.STYLES, style)) ask.style = style;
+      const t = await Compose.make({ ...ask, seconds });
+      const dir = path.join(app.getPath('music'), 'Backdrop'); fs.mkdirSync(dir, { recursive: true });
+      let f, i = 1; do { f = path.join(dir, `${t.title}${i > 1 ? ' ' + i : ''}.wav`); i++; } while (fs.existsSync(f));
+      await fs.promises.writeFile(f, t.wav);
+      const id = media.idFor(f);
+      store.videos.unshift({ id, file: f, audio: true, music: true, title: path.parse(f).name, start: 0, end: 0, groups: [] }); save();
+      playMusic(byId(id));
+      return { title: path.parse(f).name, note };
+    } catch (e) { return { error: "Couldn't make the track. Check that your disk isn't full." }; } finally { composing = false; }
+  },
   look(id, l) { const v = byId(id); if (!v || v.audio || (l && !isLook(l))) return; if (l) v.look = { bright: l.bright, blur: l.blur, color: l.color }; else delete v.look; save(); configure(); },
   clock(change) {
     const c = { ...store.clock };
@@ -1199,6 +1220,22 @@ const actions = {
   },
   catchKeys(on) { if (on) globalShortcut.unregisterAll(); else bindKeys(); }, // so a new shortcut reaches the window while you press it
   browse(query, site) { const q = String(query || '').trim(); if (!q) return { error: 'Type something to search for.' }; openBrowse((SITES[site] || SITES.music) + encodeURIComponent(q)); },
+  /** A search from the top box. With LM Studio on, your description is turned into search words first. */
+  async smartBrowse(text, site) {
+    const q = String(text || '').trim(); if (!q) return { error: 'Type something to search for.' };
+    let words = q, note = '';
+    if (store.aiOn) {
+      try { words = await AI.searchWords(store.aiHost, q, site); note = 'LM Studio searched for:'; } catch (e) { note = AI.why(e) + ' Searched your words instead:'; }
+    }
+    actions.browse(words, site);
+    return { words, note };
+  },
+  async aiCheck(address) {
+    const host = address === undefined ? store.aiHost : AI.tidyHost(address);
+    if (host === null) return { error: 'Use this PC or an address on your home network, such as 192.168.1.20:1234.' };
+    store.aiHost = host; save();
+    try { return { model: await AI.model(host) }; } catch (e) { return { error: AI.why(e) }; }
+  },
   async copy(what) { const t = what === 'page' ? browse && browse.webContents.getURL() : linkOf(viewDeck()); if (t) await clipboard.writeText(clipSeen = t); },
   async paste() { const t = (await copied()).split(/\r?\n/)[0].slice(0, 500); return { text: t }; },
   async copyText(t) { if (typeof t === 'string') await clipboard.writeText(clipSeen = t.slice(0, 500)); },

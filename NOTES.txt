@@ -1,2 +1,2 @@
-Backdrop uses less memory. After the wallpaper has been paused for 2 minutes, such as during a game, Backdrop closes the video and frees its memory. It comes back in a few seconds, where it stopped.
-You can turn this off in Settings, Performance.
+New: a music generator on the Sound tab makes instrumental tracks on your PC (lo-fi, ambient, synthwave or 8-bit).
+New: LM Studio can help with searches. Turn it on in Settings, then describe what you want in the top box.
